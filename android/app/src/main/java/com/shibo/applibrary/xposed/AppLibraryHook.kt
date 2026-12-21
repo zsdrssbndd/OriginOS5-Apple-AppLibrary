@@ -3,6 +3,7 @@ package com.shibo.applibrary.xposed
 import android.app.Activity
 import android.content.Intent
 import android.util.Log
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -72,7 +73,7 @@ class AppLibraryHook : XposedModule() {
             }
         }.onFailure { Log.e(TAG, "Hook onNewIntent failed", it) }
 
-        // 3. Hook Activity.onBackPressed as fallback for 3-button nav or legacy back
+        // 3. Hook Activity.onBackPressed + Activity.dispatchKeyEvent + onUserLeaveHint for rock-solid dismissal
         runCatching {
             val onBackPressed = Activity::class.java.getDeclaredMethod("onBackPressed")
             hook(onBackPressed).intercept { chain ->
@@ -84,6 +85,31 @@ class AppLibraryHook : XposedModule() {
                 chain.proceed()
             }
         }.onFailure { Log.e(TAG, "Hook onBackPressed failed", it) }
+
+        runCatching {
+            val dispatchKey = Activity::class.java.getDeclaredMethod("dispatchKeyEvent", KeyEvent::class.java)
+            hook(dispatchKey).intercept { chain ->
+                val act = chain.thisObject as? Activity
+                val ev = chain.args.firstOrNull() as? KeyEvent
+                if (act != null && ev != null && act.javaClass.name == LAUNCHER_ACTIVITY) {
+                    if (controllers[act]?.handleKeyEvent(ev) == true) {
+                        return@intercept true
+                    }
+                }
+                chain.proceed()
+            }
+        }.onFailure { Log.e(TAG, "Hook dispatchKeyEvent failed", it) }
+
+        runCatching {
+            val onUserLeaveHint = Activity::class.java.getDeclaredMethod("onUserLeaveHint")
+            hook(onUserLeaveHint).intercept { chain ->
+                val act = chain.thisObject as? Activity
+                if (act != null && act.javaClass.name == LAUNCHER_ACTIVITY) {
+                    controllers[act]?.onLauncherUserLeaveHint()
+                }
+                chain.proceed()
+            }
+        }.onFailure { Log.e(TAG, "Hook onUserLeaveHint failed", it) }
 
         // 4. Hook Activity.onDestroy for clean teardown
         runCatching {

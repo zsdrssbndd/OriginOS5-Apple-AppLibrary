@@ -1,6 +1,5 @@
 package com.shibo.applibrary.xposed
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -8,22 +7,27 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.util.Log
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.animation.PathInterpolator
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.dynamicanimation.animation.FloatValueHolder
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
 import com.shibo.applibrary.config.AppLibraryConfig
 import com.shibo.applibrary.ui.AppLibraryOverlayView
 import com.shibo.applibrary.ui.IosStyleUtils
 import kotlin.math.abs
 
 /**
- * Attaches an authentic iOS App Library to com.bbk.launcher2's DragLayer with 1:1 finger tracking,
- * hardware SurfaceFlinger wallpaper blur, spring-like cubic-bezier settle curves, and Android 15 back support.
+ * Attaches an authentic iOS 26/27 Liquid Glass App Library to com.bbk.launcher2's DragLayer with:
+ * - 1:1 finger tracking + velocity-seeded SpringAnimation physics
+ * - Hardware SurfaceFlinger FLAG_BLUR_BEHIND wallpaper blur
+ * - Rock-solid back / swipe-right dismissal from anywhere (including sub-modes & Android 15 edge back)
  */
 class LauncherAppLibraryController(
     private val activity: Activity,
@@ -33,21 +37,19 @@ class LauncherAppLibraryController(
 ) {
     companion object {
         private const val TAG = "AppleAppLibrary"
-        // iOS-like crisp spring-deceleration curve
-        private val IOS_SETTLE_INTERPOLATOR = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
     }
 
     private val density = activity.resources.displayMetrics.density
     private val touchSlop = ViewConfiguration.get(activity).scaledTouchSlop
-    private val rightEdgeGuardPx = IosStyleUtils.dpF(activity, 26f)
+    private val rightEdgeGuardPx = IosStyleUtils.dpF(activity, 24f)
     private val topEdgeGuardPx = IosStyleUtils.dpF(activity, 36f)
-    private val bottomEdgeGuardPx = IosStyleUtils.dpF(activity, 36f)
+    private val bottomEdgeGuardPx = IosStyleUtils.dpF(activity, 32f)
 
     private var config = AppLibraryConfig.read(activity)
     private val overlayView: AppLibraryOverlayView
 
     private var progress = 0f // 0f = closed (Home Screen), 1f = open (App Library)
-    private var settleAnimator: ValueAnimator? = null
+    private var settleSpring: SpringAnimation? = null
 
     private var downX = 0f
     private var downY = 0f
@@ -56,6 +58,7 @@ class LauncherAppLibraryController(
     private var isDraggingOpen = false
     private var canStartClose = false
     private var isDraggingClose = false
+    private var subModeSwipeConsumed = false
     private var velocityTracker: VelocityTracker? = null
 
     private var backCallbackRegistered = false
@@ -75,8 +78,7 @@ class LauncherAppLibraryController(
 
     init {
         overlayView = AppLibraryOverlayView(activity) {
-            // Smoothly close after launching an app so returning home feels crisp
-            dragLayer.postDelayed({ closeImmediate() }, 280L)
+            dragLayer.postDelayed({ closeImmediate() }, 260L)
         }.apply {
             visibility = View.GONE
             elevation = IosStyleUtils.dpF(activity, 24f)
@@ -92,7 +94,7 @@ class LauncherAppLibraryController(
         )
         overlayView.reloadAppsAsync()
         registerReceivers()
-        Log.i(TAG, "Attached Apple App Library to OriginOS DragLayer")
+        Log.i(TAG, "Attached Liquid Glass Apple App Library to OriginOS DragLayer")
     }
 
     fun isOpenOrOpening(): Boolean = progress > 0.001f || isDraggingOpen || isDraggingClose
@@ -107,7 +109,13 @@ class LauncherAppLibraryController(
 
     fun onLauncherNewIntent() {
         if (progress > 0f) {
-            animateTo(0f)
+            animateTo(0f, 0f)
+        }
+    }
+
+    fun onLauncherUserLeaveHint() {
+        if (progress > 0f) {
+            dragLayer.postDelayed({ closeImmediate() }, 200L)
         }
     }
 
@@ -121,34 +129,46 @@ class LauncherAppLibraryController(
         velocityTracker = null
     }
 
+    fun handleKeyEvent(event: KeyEvent): Boolean {
+        if (progress <= 0.01f) return false
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                handleBackPress()
+            }
+            return true
+        }
+        return false
+    }
+
     fun handleBackPress(): Boolean {
         if (progress <= 0.01f) return false
         if (overlayView.handleBackPress()) {
             return true
         }
-        animateTo(0f)
+        animateTo(0f, 0f)
         return true
     }
 
-    /**
-     * Called from hooked DragLayer.dispatchTouchEvent(ev).
-     * Returns true if we consumed the event, false to let OriginOS DragLayer handle it normally.
-     */
     fun onDragLayerDispatchTouchEvent(ev: MotionEvent, dispatchSuper: (MotionEvent) -> Boolean): Boolean {
         val screenW = dragLayer.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
         val screenH = dragLayer.height.takeIf { it > 0 } ?: activity.resources.displayMetrics.heightPixels
 
-        // Case 1: App Library is OPEN (progress >= 0.99f)
-        if (progress >= 0.99f && !isDraggingOpen) {
+        // If user touches mid-spring settle, grab control cleanly
+        if (settleSpring?.isRunning == true && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            settleSpring?.cancel()
+            if (progress > 0.5f) {
+                applyProgress(1f, screenW)
+            } else {
+                finishSettle(0f, screenW)
+            }
+        }
+
+        // Case 1: App Library is OPEN (progress >= 0.98f)
+        if (progress >= 0.98f && !isDraggingOpen) {
             return handleTouchWhileOpen(ev, screenW)
         }
 
-        // Case 2: Currently animating settle
-        if (settleAnimator?.isRunning == true && !isDraggingOpen && !isDraggingClose) {
-            return true
-        }
-
-        // Case 3: App Library is CLOSED (progress == 0f) or mid-open drag
+        // Case 2: App Library is CLOSED (progress == 0f) or mid-open drag
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.rawX
@@ -163,7 +183,7 @@ class LauncherAppLibraryController(
                 if (canStartOpen) {
                     resetVelocityTracker(ev)
                 }
-                return false // Let DragLayer receive ACTION_DOWN normally
+                return false
             }
 
             MotionEvent.ACTION_MOVE -> {
@@ -185,7 +205,6 @@ class LauncherAppLibraryController(
                         return false
                     }
                     if (dx < -touchSlop && abs(dx) > abs(dy) * 1.15f) {
-                        // Lock into 1:1 open gesture!
                         isDraggingOpen = true
                         dragStartX = ev.rawX
                         cancelSuperTouch(ev, dispatchSuper)
@@ -214,8 +233,9 @@ class LauncherAppLibraryController(
                 canStartOpen = false
                 val vx = computeVelocityX()
                 recycleVelocityTracker()
-                val shouldOpen = progress > 0.24f || vx < -550f * density
-                animateTo(if (shouldOpen) 1f else 0f)
+                val shouldOpen = progress > 0.22f || vx < -480f * density
+                val progressVel = (-vx / screenW.toFloat())
+                animateTo(if (shouldOpen) 1f else 0f, progressVel)
                 return true
             }
         }
@@ -228,31 +248,44 @@ class LauncherAppLibraryController(
                 downX = ev.rawX
                 downY = ev.rawY
                 isDraggingClose = false
-                canStartClose = !overlayView.isInSubMode() && downX > rightEdgeGuardPx
-                if (canStartClose) {
-                    resetVelocityTracker(ev)
-                }
+                subModeSwipeConsumed = false
+                // Allow swiping right from ANYWHERE on screen (including left edge!) to dismiss effortlessly
+                canStartClose = true
+                resetVelocityTracker(ev)
                 overlayView.dispatchTouchEvent(ev)
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
                 velocityTracker?.addMovement(ev)
-                if (canStartClose && !isDraggingClose) {
+                if (canStartClose && !isDraggingClose && !subModeSwipeConsumed) {
                     val dx = ev.rawX - downX
                     val dy = ev.rawY - downY
                     if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
                         canStartClose = false
-                    } else if (dx > touchSlop && abs(dx) > abs(dy) * 1.25f) {
-                        isDraggingClose = true
-                        dragStartX = ev.rawX
+                    } else if (dx > touchSlop && abs(dx) > abs(dy) * 1.15f) {
+                        // Cancel ongoing child touch so icons/scrollview don't fire clicks
                         val cancelEv = MotionEvent.obtain(ev).apply {
                             action = MotionEvent.ACTION_CANCEL
                         }
                         overlayView.dispatchTouchEvent(cancelEv)
                         cancelEv.recycle()
+
+                        if (overlayView.isInSubMode()) {
+                            // Swiping right inside Expanded Folder or Search cleanly pops back to grid!
+                            subModeSwipeConsumed = true
+                            canStartClose = false
+                            overlayView.handleBackPress()
+                            return true
+                        } else {
+                            // Start 1:1 interactive close drag back to Home Screen!
+                            isDraggingClose = true
+                            dragStartX = ev.rawX
+                        }
                     }
                 }
+
+                if (subModeSwipeConsumed) return true
 
                 if (isDraggingClose) {
                     val dragRight = (ev.rawX - dragStartX).coerceAtLeast(0f)
@@ -266,13 +299,20 @@ class LauncherAppLibraryController(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (subModeSwipeConsumed) {
+                    subModeSwipeConsumed = false
+                    canStartClose = false
+                    recycleVelocityTracker()
+                    return true
+                }
                 if (isDraggingClose) {
                     isDraggingClose = false
                     canStartClose = false
                     val vx = computeVelocityX()
                     recycleVelocityTracker()
-                    val shouldClose = progress < 0.76f || vx > 550f * density
-                    animateTo(if (shouldClose) 0f else 1f)
+                    val shouldClose = progress < 0.78f || vx > 420f * density
+                    val progressVel = (-vx / screenW.toFloat())
+                    animateTo(if (shouldClose) 0f else 1f, progressVel)
                     return true
                 }
                 canStartClose = false
@@ -294,7 +334,6 @@ class LauncherAppLibraryController(
         val count = workspace.childCount
         if (count <= 0) return false
 
-        // Make sure no popup folder or edit overlay is currently open in DragLayer
         for (i in 0 until dragLayer.childCount) {
             val child = dragLayer.getChildAt(i)
             if (child === workspace || child === hotseat || child === overlayView) continue
@@ -314,12 +353,10 @@ class LauncherAppLibraryController(
         val lastLeft = lastPage.left
         val scrollX = workspace.scrollX
 
-        // Check by scrollX (most reliable across OriginOS PagedView variants)
         if (scrollX >= lastLeft - IosStyleUtils.dp(activity, 18f)) {
             return true
         }
 
-        // Secondary check via reflection on getCurrentPage()
         val currentPage = runCatching {
             val m = workspace.javaClass.getMethod("getCurrentPage")
             (m.invoke(workspace) as? Int) ?: -1
@@ -334,16 +371,15 @@ class LauncherAppLibraryController(
         workspace.translationX = homeTx
         hotseat?.translationX = homeTx
 
-        // Subtle iOS fade on hotseat & workspace as App Library slides in
-        val homeAlpha = (1f - progress * 0.35f).coerceIn(0f, 1f)
+        val homeAlpha = (1f - progress * 0.38f).coerceIn(0f, 1f)
         workspace.alpha = homeAlpha
-        hotseat?.alpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
+        hotseat?.alpha = (1f - progress * 1.2f).coerceIn(0f, 1f)
 
         overlayView.visibility = if (progress > 0.001f) View.VISIBLE else View.GONE
         overlayView.translationX = (1f - progress) * screenW
         overlayView.alpha = (0.35f + progress * 0.65f).coerceIn(0f, 1f)
+        overlayView.updateSlideProgress(progress)
 
-        // Real-time GPU hardware wallpaper blur via SurfaceFlinger (Android 12+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val blurPx = (progress * config.blurRadius).toInt().coerceAtLeast(0)
             runCatching {
@@ -362,26 +398,33 @@ class LauncherAppLibraryController(
         }
     }
 
-    private fun animateTo(target: Float) {
-        settleAnimator?.cancel()
+    /**
+     * Velocity-seeded iOS SpringAnimation settle (smooth, natural momentum on flicks).
+     */
+    private fun animateTo(target: Float, startProgressVelocity: Float) {
+        settleSpring?.cancel()
         val screenW = dragLayer.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
-        val start = progress
-        if (abs(target - start) < 0.001f) {
+        if (abs(target - progress) < 0.002f) {
             finishSettle(target, screenW)
             return
         }
-        val duration = (220L + (abs(target - start) * 140f).toLong()).coerceIn(180L, 340L)
-        settleAnimator = ValueAnimator.ofFloat(start, target).apply {
-            this.duration = duration
-            interpolator = IOS_SETTLE_INTERPOLATOR
-            addUpdateListener { anim ->
-                applyProgress(anim.animatedValue as Float, screenW)
+
+        // Scale progress to 0..1000 so SpringAnimation's minVisibleChange = 1f is silky smooth
+        val holder = FloatValueHolder(progress * 1000f)
+        settleSpring = SpringAnimation(holder).apply {
+            spring = SpringForce(target * 1000f).apply {
+                dampingRatio = 0.86f
+                stiffness = 380f
             }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
+            setStartVelocity((startProgressVelocity * 1000f).coerceIn(-4500f, 4500f))
+            addUpdateListener { _, value, _ ->
+                applyProgress((value / 1000f).coerceIn(0f, 1f), screenW)
+            }
+            addEndListener { _, canceled, _, _ ->
+                if (!canceled) {
                     finishSettle(target, screenW)
                 }
-            })
+            }
             start()
         }
     }
@@ -390,6 +433,7 @@ class LauncherAppLibraryController(
         applyProgress(target, screenW)
         if (target >= 0.99f) {
             registerBackCallback()
+            overlayView.invalidateAllLiquidGlass()
         } else {
             unregisterBackCallback()
             workspace.translationX = 0f
@@ -402,7 +446,7 @@ class LauncherAppLibraryController(
     }
 
     private fun closeImmediate() {
-        settleAnimator?.cancel()
+        settleSpring?.cancel()
         val screenW = dragLayer.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
         finishSettle(0f, screenW)
     }

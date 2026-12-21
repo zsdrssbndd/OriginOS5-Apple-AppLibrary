@@ -25,6 +25,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
 import com.shibo.applibrary.config.AppLibraryConfig
 import com.shibo.applibrary.model.AppCategoryEngine
 import com.shibo.applibrary.model.AppCategoryPod
@@ -33,7 +35,7 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
- * Full-screen iOS App Library view (100% programmatic, safe to host inside com.bbk.launcher2 DragLayer).
+ * Full-screen iOS 26/27 Liquid Glass App Library view (100% programmatic, safe inside com.bbk.launcher2 DragLayer).
  */
 class AppLibraryOverlayView(
     context: Context,
@@ -47,24 +49,29 @@ class AppLibraryOverlayView(
     private var config = AppLibraryConfig.read(context)
     private var allApps: List<AppEntry> = emptyList()
     private var pods: List<AppCategoryPod> = emptyList()
+    private val podViews = ArrayList<AppLibraryPodView>()
 
     // Background scrim
     private val scrimView: View
 
-    // Layer 1: Main 2-column pod grid + top search capsule
+    // Layer 1: Main 2-column Liquid Glass pod grid + full-pill Liquid Glass search capsule
     private val gridLayer: LinearLayout
+    private val searchCapsuleGlass: LiquidGlassFrameLayout
     private val podScrollView: ScrollView
     private val podGridContainer: LinearLayout
 
-    // Layer 2: Expanded category folder (4-column grid + large title)
+    // Layer 2: Expanded category folder (4-column grid + large title, shared-pivot spring zoom)
     private val expandedLayer: FrameLayout
     private val expandedTitleView: TextView
     private val expandedGridContainer: LinearLayout
     private val expandedScrollView: ScrollView
     private var isExpandedOpen = false
+    private var expandedPivotX = 0f
+    private var expandedPivotY = 0f
 
     // Layer 3: Search + A-Z alphabetical list
     private val searchLayer: FrameLayout
+    private val activeSearchGlass: LiquidGlassFrameLayout
     private val searchEditText: EditText
     private val clearSearchBtn: ImageView
     private val alphaScrollView: ScrollView
@@ -99,7 +106,7 @@ class AppLibraryOverlayView(
         clipChildren = false
         clipToPadding = false
 
-        // 0. Frosted backdrop tint scrim (pairs with hardware window blur on OriginOS 5)
+        // 0. Frosted backdrop tint scrim (pairs with hardware FLAG_BLUR_BEHIND on OriginOS 5)
         scrimView = View(context).apply {
             setBackgroundColor(Color.argb(config.scrimAlpha, 12, 14, 22))
         }
@@ -113,25 +120,35 @@ class AppLibraryOverlayView(
             clipToPadding = true
         }
 
-        // Top iOS Search Capsule (centered icon + "App 资源库")
-        val searchCapsule = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = IosStyleUtils.createSearchCapsuleDrawable(context)
+        // Top iOS 26/27 Full-Pill Liquid Glass Search Capsule
+        searchCapsuleGlass = LiquidGlassFrameLayout(
+            context = context,
+            cornerRadiusDp = 24f,
+            refractionHeightDp = 14f,
+            refractionAmountDp = 22f,
+            chromaticAberration = 0.35f,
+            tintAlpha = 0.24f
+        ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                IosStyleUtils.dp(context, 44f)
+                IosStyleUtils.dp(context, 48f)
             ).apply {
                 leftMargin = IosStyleUtils.dp(context, 18f)
                 rightMargin = IosStyleUtils.dp(context, 18f)
                 bottomMargin = IosStyleUtils.dp(context, 14f)
             }
+            IosStyleUtils.attachPressBounce(this, 0.96f)
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
                 enterSearchMode(showKeyboard = true)
             }
         }
 
+        val capsuleInner = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        }
         val capsuleIcon = ImageView(context).apply {
             setImageDrawable(IosStyleUtils.createSearchIconDrawable(context))
             layoutParams = LinearLayout.LayoutParams(
@@ -143,15 +160,17 @@ class AppLibraryOverlayView(
         }
         val capsuleHint = TextView(context).apply {
             text = "App 资源库"
-            setTextColor(Color.argb(215, 255, 255, 255))
+            setTextColor(Color.argb(230, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            setShadowLayer(4f, 0f, 1f, Color.argb(80, 0, 0, 0))
         }
-        searchCapsule.addView(capsuleIcon)
-        searchCapsule.addView(capsuleHint)
-        gridLayer.addView(searchCapsule)
+        capsuleInner.addView(capsuleIcon)
+        capsuleInner.addView(capsuleHint)
+        searchCapsuleGlass.addView(capsuleInner)
+        gridLayer.addView(searchCapsuleGlass)
 
-        // Scrollable 2-Column Category Pods
+        // Scrollable 2-Column Liquid Glass Category Pods
         podGridContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -160,7 +179,7 @@ class AppLibraryOverlayView(
                 IosStyleUtils.dp(context, 18f),
                 IosStyleUtils.dp(context, 4f),
                 IosStyleUtils.dp(context, 18f),
-                navBarHeightPx + IosStyleUtils.dp(context, 36f)
+                navBarHeightPx + IosStyleUtils.dp(context, 40f)
             )
         }
 
@@ -174,13 +193,19 @@ class AppLibraryOverlayView(
                 handlePullDownToSearch(ev)
                 return super.onTouchEvent(ev)
             }
+
+            override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+                super.onScrollChanged(l, t, oldl, oldt)
+                // Keep real-time Liquid Glass wallpaper refraction synced with scroll position!
+                invalidateAllLiquidGlass()
+            }
         }.apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_ALWAYS
             clipChildren = true
             clipToPadding = true
             isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(IosStyleUtils.dp(context, 16f))
+            setFadingEdgeLength(IosStyleUtils.dp(context, 18f))
             addView(
                 podGridContainer,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -196,7 +221,7 @@ class AppLibraryOverlayView(
         expandedLayer = FrameLayout(context).apply {
             visibility = View.GONE
             alpha = 0f
-            setBackgroundColor(Color.argb(56, 8, 10, 18))
+            setBackgroundColor(Color.argb(66, 8, 10, 18))
             setOnClickListener { closeExpandedFolder() }
         }
 
@@ -204,7 +229,7 @@ class AppLibraryOverlayView(
             orientation = LinearLayout.VERTICAL
             setPadding(
                 IosStyleUtils.dp(context, 22f),
-                statusBarHeightPx + IosStyleUtils.dp(context, 28f),
+                statusBarHeightPx + IosStyleUtils.dp(context, 30f),
                 IosStyleUtils.dp(context, 22f),
                 navBarHeightPx + IosStyleUtils.dp(context, 28f)
             )
@@ -213,9 +238,9 @@ class AppLibraryOverlayView(
 
         expandedTitleView = TextView(context).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 31f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setShadowLayer(6f, 0f, 2f, Color.argb(90, 0, 0, 0))
+            setShadowLayer(6f, 0f, 2f, Color.argb(95, 0, 0, 0))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -250,7 +275,7 @@ class AppLibraryOverlayView(
         searchLayer = FrameLayout(context).apply {
             visibility = View.GONE
             alpha = 0f
-            setBackgroundColor(Color.argb(72, 10, 12, 20))
+            setBackgroundColor(Color.argb(84, 10, 12, 20))
         }
 
         val searchRoot = LinearLayout(context).apply {
@@ -258,13 +283,12 @@ class AppLibraryOverlayView(
             setPadding(0, statusBarHeightPx + IosStyleUtils.dp(context, 18f), 0, 0)
         }
 
-        // Top search bar row with EditText + Clear + Cancel
         val searchTopRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                IosStyleUtils.dp(context, 44f)
+                IosStyleUtils.dp(context, 48f)
             ).apply {
                 leftMargin = IosStyleUtils.dp(context, 18f)
                 rightMargin = IosStyleUtils.dp(context, 16f)
@@ -272,12 +296,22 @@ class AppLibraryOverlayView(
             }
         }
 
-        val activeCapsule = LinearLayout(context).apply {
+        activeSearchGlass = LiquidGlassFrameLayout(
+            context = context,
+            cornerRadiusDp = 24f,
+            refractionHeightDp = 12f,
+            refractionAmountDp = 18f,
+            chromaticAberration = 0.28f,
+            tintAlpha = 0.28f
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        val activeCapsuleRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = IosStyleUtils.createSearchCapsuleDrawable(context)
-            setPadding(IosStyleUtils.dp(context, 12f), 0, IosStyleUtils.dp(context, 10f), 0)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            setPadding(IosStyleUtils.dp(context, 14f), 0, IosStyleUtils.dp(context, 10f), 0)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
 
         val activeSearchIcon = ImageView(context).apply {
@@ -292,7 +326,7 @@ class AppLibraryOverlayView(
 
         searchEditText = EditText(context).apply {
             hint = "App 资源库"
-            setHintTextColor(Color.argb(170, 255, 255, 255))
+            setHintTextColor(Color.argb(180, 255, 255, 255))
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             background = null
@@ -323,9 +357,10 @@ class AppLibraryOverlayView(
             }
         }
 
-        activeCapsule.addView(activeSearchIcon)
-        activeCapsule.addView(searchEditText)
-        activeCapsule.addView(clearSearchBtn)
+        activeCapsuleRow.addView(activeSearchIcon)
+        activeCapsuleRow.addView(searchEditText)
+        activeCapsuleRow.addView(clearSearchBtn)
+        activeSearchGlass.addView(activeCapsuleRow)
 
         val cancelBtn = TextView(context).apply {
             text = "取消"
@@ -340,7 +375,7 @@ class AppLibraryOverlayView(
             }
         }
 
-        searchTopRow.addView(activeCapsule)
+        searchTopRow.addView(activeSearchGlass)
         searchTopRow.addView(cancelBtn)
         searchRoot.addView(searchTopRow)
 
@@ -389,7 +424,7 @@ class AppLibraryOverlayView(
         // 4. Context Menu Layer (Haptic Touch)
         contextMenuLayer = FrameLayout(context).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.argb(115, 0, 0, 0))
+            setBackgroundColor(Color.argb(120, 0, 0, 0))
             setOnClickListener { dismissContextMenu() }
         }
         addView(contextMenuLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -404,8 +439,29 @@ class AppLibraryOverlayView(
         }
     }
 
+    /**
+     * Called during horizontal slide open/close to add subtle iOS depth parallax & keep Liquid Glass synced.
+     */
+    fun updateSlideProgress(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        val scale = 0.93f + 0.07f * p
+        gridLayer.scaleX = scale
+        gridLayer.scaleY = scale
+        invalidateAllLiquidGlass()
+    }
+
+    fun invalidateAllLiquidGlass() {
+        searchCapsuleGlass.invalidate()
+        if (isSearchMode) activeSearchGlass.invalidate()
+        for (pv in podViews) {
+            pv.invalidateGlass()
+        }
+    }
+
     fun reloadAppsAsync() {
         executor.execute {
+            // Warm up Liquid Glass blurred wallpaper cache on background thread
+            LiquidGlassBackdropCache.getWallpaperBitmap(context)
             val loaded = runCatching { AppCategoryEngine.loadAllApps(context) }
                 .onFailure { android.util.Log.e("AppleAppLibrary", "loadAllApps failed", it) }
                 .getOrDefault(emptyList())
@@ -477,7 +533,7 @@ class AppLibraryOverlayView(
                 if (!pullTriggered && podScrollView.scrollY == 0) {
                     val dy = ev.rawY - pullStartY
                     val dx = abs(ev.rawX - pullStartX)
-                    if (dy > IosStyleUtils.dp(context, 56f) && dy > dx * 1.6f) {
+                    if (dy > IosStyleUtils.dp(context, 52f) && dy > dx * 1.5f) {
                         pullTriggered = true
                         IosStyleUtils.performTapHaptic(this)
                         enterSearchMode(showKeyboard = false)
@@ -489,6 +545,8 @@ class AppLibraryOverlayView(
 
     private fun rebuildPodGrid() {
         podGridContainer.removeAllViews()
+        podViews.clear()
+
         val screenW = resources.displayMetrics.widthPixels
         val sidePad = IosStyleUtils.dp(context, 18f)
         val colGap = IosStyleUtils.dp(context, 18f)
@@ -517,8 +575,9 @@ class AppLibraryOverlayView(
                 iosSquircleIcons = config.iosSquircleIcons,
                 onAppClick = { entry, _ -> launchApp(entry) },
                 onAppLongClick = { entry, anchor -> showContextMenu(entry, anchor) },
-                onExpandPod = { pod, _ -> openExpandedFolder(pod) }
+                onExpandPod = { pod, anchor -> openExpandedFolder(pod, anchor) }
             )
+            podViews.add(leftPod)
             row.addView(leftPod)
 
             if (i + 1 < pods.size) {
@@ -529,7 +588,7 @@ class AppLibraryOverlayView(
                     iosSquircleIcons = config.iosSquircleIcons,
                     onAppClick = { entry, _ -> launchApp(entry) },
                     onAppLongClick = { entry, anchor -> showContextMenu(entry, anchor) },
-                    onExpandPod = { pod, _ -> openExpandedFolder(pod) }
+                    onExpandPod = { pod, anchor -> openExpandedFolder(pod, anchor) }
                 ).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -538,6 +597,7 @@ class AppLibraryOverlayView(
                         leftMargin = colGap
                     }
                 }
+                podViews.add(rightPod)
                 row.addView(rightPod)
             }
 
@@ -546,12 +606,22 @@ class AppLibraryOverlayView(
         }
     }
 
-    private fun openExpandedFolder(pod: AppCategoryPod) {
+    private fun openExpandedFolder(pod: AppCategoryPod, anchorPodView: View) {
         if (isExpandedOpen) return
         isExpandedOpen = true
         expandedTitleView.text = pod.title
         expandedGridContainer.removeAllViews()
         expandedScrollView.scrollTo(0, 0)
+
+        // Compute exact shared-pivot center of the tapped pod for iOS zoom-out-of-pod animation
+        val myLoc = IntArray(2)
+        val anchorLoc = IntArray(2)
+        getLocationOnScreen(myLoc)
+        anchorPodView.getLocationOnScreen(anchorLoc)
+        expandedPivotX = (anchorLoc[0] - myLoc[0] + anchorPodView.width * 0.5f)
+            .coerceIn(0f, width.toFloat().coerceAtLeast(1f))
+        expandedPivotY = (anchorLoc[1] - myLoc[1] + anchorPodView.height * 0.5f)
+            .coerceIn(0f, height.toFloat().coerceAtLeast(1f))
 
         val cols = 4
         val screenW = resources.displayMetrics.widthPixels
@@ -560,6 +630,7 @@ class AppLibraryOverlayView(
         val iconSize = IosStyleUtils.dp(context, 60f).coerceAtMost(cellW - IosStyleUtils.dp(context, 14f))
 
         var idx = 0
+        var rowIndex = 0
         while (idx < pod.apps.size) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -569,6 +640,9 @@ class AppLibraryOverlayView(
                 ).apply {
                     bottomMargin = IosStyleUtils.dp(context, 20f)
                 }
+                // Subtle staggered spring entrance per row
+                alpha = 0f
+                translationY = IosStyleUtils.dpF(context, 18f)
             }
             for (c in 0 until cols) {
                 val cell = LinearLayout(context).apply {
@@ -583,9 +657,9 @@ class AppLibraryOverlayView(
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
                         if (config.iosSquircleIcons) {
-                            IosStyleUtils.applyIosIconShape(this, 0.225f)
+                            IosStyleUtils.applyIosIconShape(this, 0.235f)
                         }
-                        IosStyleUtils.attachPressBounce(this, 0.88f)
+                        IosStyleUtils.attachPressBounce(this, 0.87f)
                         setOnClickListener {
                             IosStyleUtils.performTapHaptic(this)
                             launchApp(entry)
@@ -620,19 +694,30 @@ class AppLibraryOverlayView(
                 idx++
             }
             expandedGridContainer.addView(row)
+            val delay = (rowIndex * 26L).coerceAtMost(140L)
+            row.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(delay)
+                .setDuration(240)
+                .setInterpolator(DecelerateInterpolator(2.2f))
+                .start()
+            rowIndex++
         }
 
-        // Smooth iOS zoom-in transition
+        // Shared-pivot iOS Spring Zoom from the tapped pod
         expandedLayer.visibility = View.VISIBLE
+        expandedLayer.pivotX = expandedPivotX
+        expandedLayer.pivotY = expandedPivotY
+        expandedLayer.scaleX = 0.45f
+        expandedLayer.scaleY = 0.45f
         expandedLayer.alpha = 0f
-        expandedLayer.scaleX = 0.88f
-        expandedLayer.scaleY = 0.88f
 
         gridLayer.animate().cancel()
         gridLayer.animate()
             .alpha(0f)
-            .scaleX(0.92f)
-            .scaleY(0.92f)
+            .scaleX(0.90f)
+            .scaleY(0.90f)
             .setDuration(220)
             .setInterpolator(DecelerateInterpolator(2f))
             .start()
@@ -640,35 +725,37 @@ class AppLibraryOverlayView(
         expandedLayer.animate().cancel()
         expandedLayer.animate()
             .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(260)
-            .setInterpolator(DecelerateInterpolator(2.2f))
+            .setDuration(200)
             .start()
+        IosStyleUtils.springScale(expandedLayer, 1f, damping = 0.80f, stiffness = 430f)
     }
 
     private fun closeExpandedFolder() {
         if (!isExpandedOpen) return
         isExpandedOpen = false
 
+        expandedLayer.pivotX = expandedPivotX
+        expandedLayer.pivotY = expandedPivotY
         expandedLayer.animate().cancel()
         expandedLayer.animate()
             .alpha(0f)
-            .scaleX(0.88f)
-            .scaleY(0.88f)
-            .setDuration(200)
-            .setInterpolator(DecelerateInterpolator(2f))
-            .withEndAction { expandedLayer.visibility = View.GONE }
+            .scaleX(0.50f)
+            .scaleY(0.50f)
+            .setDuration(210)
+            .setInterpolator(DecelerateInterpolator(2.2f))
+            .withEndAction {
+                expandedLayer.visibility = View.GONE
+                expandedLayer.scaleX = 1f
+                expandedLayer.scaleY = 1f
+            }
             .start()
 
         gridLayer.animate().cancel()
         gridLayer.animate()
             .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(220)
-            .setInterpolator(DecelerateInterpolator(2f))
+            .setDuration(210)
             .start()
+        IosStyleUtils.springScale(gridLayer, 1f, damping = 0.82f, stiffness = 440f)
     }
 
     private fun enterSearchMode(showKeyboard: Boolean) {
@@ -680,21 +767,22 @@ class AppLibraryOverlayView(
 
         searchLayer.visibility = View.VISIBLE
         searchLayer.alpha = 0f
-        searchLayer.translationY = IosStyleUtils.dpF(context, 18f)
+        searchLayer.translationY = IosStyleUtils.dpF(context, 28f)
 
         gridLayer.animate().cancel()
         gridLayer.animate()
             .alpha(0f)
-            .setDuration(180)
+            .scaleX(0.95f)
+            .scaleY(0.95f)
+            .setDuration(190)
             .start()
 
         searchLayer.animate().cancel()
         searchLayer.animate()
             .alpha(1f)
-            .translationY(0f)
-            .setDuration(220)
-            .setInterpolator(DecelerateInterpolator(2f))
+            .setDuration(200)
             .withEndAction {
+                activeSearchGlass.invalidate()
                 if (showKeyboard) {
                     searchEditText.requestFocus()
                     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -702,6 +790,12 @@ class AppLibraryOverlayView(
                 }
             }
             .start()
+
+        SpringAnimation(searchLayer, DynamicAnimation.TRANSLATION_Y, 0f).apply {
+            spring.dampingRatio = 0.82f
+            spring.stiffness = 440f
+            start()
+        }
     }
 
     private fun exitSearchMode() {
@@ -713,8 +807,9 @@ class AppLibraryOverlayView(
         searchLayer.animate().cancel()
         searchLayer.animate()
             .alpha(0f)
-            .translationY(IosStyleUtils.dpF(context, 14f))
-            .setDuration(180)
+            .translationY(IosStyleUtils.dpF(context, 22f))
+            .setDuration(190)
+            .setInterpolator(DecelerateInterpolator(2f))
             .withEndAction {
                 searchLayer.visibility = View.GONE
                 searchEditText.setText("")
@@ -724,10 +819,9 @@ class AppLibraryOverlayView(
         gridLayer.animate().cancel()
         gridLayer.animate()
             .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
             .setDuration(200)
             .start()
+        IosStyleUtils.springScale(gridLayer, 1f, damping = 0.82f, stiffness = 440f)
     }
 
     private fun rebuildAlphabetList(query: String) {
@@ -794,7 +888,7 @@ class AppLibraryOverlayView(
                     rightMargin = IosStyleUtils.dp(context, 14f)
                 }
                 if (config.iosSquircleIcons) {
-                    IosStyleUtils.applyIosIconShape(this, 0.225f)
+                    IosStyleUtils.applyIosIconShape(this, 0.235f)
                 }
             }
 
@@ -843,7 +937,6 @@ class AppLibraryOverlayView(
             elevation = IosStyleUtils.dpF(context, 16f)
         }
 
-        // Header
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -861,7 +954,7 @@ class AppLibraryOverlayView(
                 IosStyleUtils.dp(context, 30f),
                 IosStyleUtils.dp(context, 30f)
             ).apply { rightMargin = IosStyleUtils.dp(context, 10f) }
-            IosStyleUtils.applyIosIconShape(this, 0.225f)
+            IosStyleUtils.applyIosIconShape(this, 0.235f)
         }
         val hdrName = TextView(context).apply {
             text = entry.label
@@ -899,16 +992,11 @@ class AppLibraryOverlayView(
         }
         contextMenuLayer.addView(card, lp)
 
-        card.scaleX = 0.88f
-        card.scaleY = 0.88f
+        card.scaleX = 0.78f
+        card.scaleY = 0.78f
         card.alpha = 0f
-        card.animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .alpha(1f)
-            .setDuration(180)
-            .setInterpolator(DecelerateInterpolator(2f))
-            .start()
+        card.animate().alpha(1f).setDuration(150).start()
+        IosStyleUtils.springScale(card, 1f, damping = 0.72f, stiffness = 480f)
     }
 
     private fun addMenuDivider(parent: LinearLayout) {

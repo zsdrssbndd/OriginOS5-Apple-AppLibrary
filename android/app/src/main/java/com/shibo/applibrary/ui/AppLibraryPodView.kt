@@ -15,9 +15,8 @@ import com.shibo.applibrary.model.AppCategoryPod
 import com.shibo.applibrary.model.AppEntry
 
 /**
- * Exact iOS App Library 2x2 category folder pod:
- * - Slots 0, 1, 2: directly launchable full-size iOS squircle app icons
- * - Slot 3: directly launchable if pod has <= 4 apps; otherwise a 2x2 mini-icon cluster that expands the category!
+ * Exact iOS 26/27 App Library 2x2 category folder pod with AGSL Liquid Glass surface
+ * (38dp super-rounded corners, optical edge refraction, chromatic dispersion & interactive highlight).
  */
 class AppLibraryPodView(
     context: Context,
@@ -29,27 +28,36 @@ class AppLibraryPodView(
     private val onExpandPod: (AppCategoryPod, View) -> Unit
 ) : LinearLayout(context) {
 
+    val glassPodBox: LiquidGlassFrameLayout
+
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         clipChildren = false
         clipToPadding = false
 
-        val podBox = FrameLayout(context).apply {
-            background = IosStyleUtils.createPodGlassDrawable(context)
+        glassPodBox = LiquidGlassFrameLayout(
+            context = context,
+            cornerRadiusDp = 38f,
+            refractionHeightDp = 22f,
+            refractionAmountDp = 34f,
+            chromaticAberration = 0.45f,
+            tintAlpha = 0.22f
+        ).apply {
             layoutParams = LayoutParams(podSizePx, podSizePx)
             clipChildren = false
             clipToPadding = false
+            IosStyleUtils.attachPressBounce(this, 0.94f)
             setOnClickListener {
-                if (pod.apps.size > 4 || pod.apps.isNotEmpty()) {
+                if (pod.apps.isNotEmpty()) {
                     IosStyleUtils.performTapHaptic(this)
                     onExpandPod(pod, this)
                 }
             }
         }
 
-        val innerPad = IosStyleUtils.dp(context, 13f)
-        val cellGap = IosStyleUtils.dp(context, 11f)
+        val innerPad = IosStyleUtils.dp(context, 15.5f)
+        val cellGap = IosStyleUtils.dp(context, 10.5f)
         val cellSize = ((podSizePx - innerPad * 2 - cellGap) / 2f).toInt().coerceAtLeast(1)
 
         val slots = arrayOf(
@@ -65,12 +73,12 @@ class AppLibraryPodView(
 
         for (i in 0 until bigCount) {
             val entry = apps[i]
-            val iconView = buildAppIconView(entry, cellSize, isMini = false)
+            val iconView = buildAppIconView(entry, isMini = false)
             val lp = FrameLayout.LayoutParams(cellSize, cellSize).apply {
                 leftMargin = slots[i][0]
                 topMargin = slots[i][1]
             }
-            podBox.addView(iconView, lp)
+            glassPodBox.addView(iconView, lp)
         }
 
         if (showMiniCluster) {
@@ -79,10 +87,10 @@ class AppLibraryPodView(
                 clipToPadding = false
                 setOnClickListener {
                     IosStyleUtils.performTapHaptic(this)
-                    onExpandPod(pod, podBox)
+                    onExpandPod(pod, glassPodBox)
                 }
             }
-            IosStyleUtils.attachPressBounce(miniContainer, 0.91f)
+            IosStyleUtils.attachPressBounce(miniContainer, 0.90f)
 
             val miniGap = IosStyleUtils.dp(context, 4f)
             val miniSize = ((cellSize - miniGap) / 2f).toInt().coerceAtLeast(1)
@@ -99,7 +107,7 @@ class AppLibraryPodView(
                     setImageDrawable(miniApps[m].icon)
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     if (iosSquircleIcons) {
-                        IosStyleUtils.applyIosIconShape(this, 0.24f)
+                        IosStyleUtils.applyIosIconShape(this, 0.25f)
                     }
                 }
                 val mlp = FrameLayout.LayoutParams(miniSize, miniSize).apply {
@@ -113,10 +121,10 @@ class AppLibraryPodView(
                 leftMargin = slots[3][0]
                 topMargin = slots[3][1]
             }
-            podBox.addView(miniContainer, clusterLp)
+            glassPodBox.addView(miniContainer, clusterLp)
         }
 
-        addView(podBox)
+        addView(glassPodBox)
 
         val titleView = TextView(context).apply {
             text = pod.title
@@ -126,28 +134,32 @@ class AppLibraryPodView(
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setShadowLayer(4f, 0f, 1.5f, Color.argb(120, 0, 0, 0))
+            setShadowLayer(5f, 0f, 1.5f, Color.argb(135, 0, 0, 0))
             layoutParams = LayoutParams(podSizePx + IosStyleUtils.dp(context, 8f), LayoutParams.WRAP_CONTENT).apply {
-                topMargin = IosStyleUtils.dp(context, 7f)
+                topMargin = IosStyleUtils.dp(context, 8f)
             }
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
-                onExpandPod(pod, podBox)
+                onExpandPod(pod, glassPodBox)
             }
         }
         addView(titleView)
     }
 
-    private fun buildAppIconView(entry: AppEntry, sizePx: Int, isMini: Boolean): ImageView {
+    fun invalidateGlass() {
+        glassPodBox.invalidate()
+    }
+
+    private fun buildAppIconView(entry: AppEntry, isMini: Boolean): ImageView {
         return ImageView(context).apply {
             setImageDrawable(entry.icon)
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = entry.label
             if (iosSquircleIcons) {
-                IosStyleUtils.applyIosIconShape(this, 0.225f)
+                IosStyleUtils.applyIosIconShape(this, 0.235f)
             }
             if (!isMini) {
-                IosStyleUtils.attachPressBounce(this, 0.88f)
+                IosStyleUtils.attachPressBounce(this, 0.87f)
                 setOnClickListener {
                     IosStyleUtils.performTapHaptic(this)
                     onAppClick(entry, this)

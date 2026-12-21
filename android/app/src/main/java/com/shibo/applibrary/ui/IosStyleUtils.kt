@@ -14,6 +14,9 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
 import kotlin.math.roundToInt
 
 object IosStyleUtils {
@@ -88,21 +91,37 @@ object IosStyleUtils {
     }
 
     /**
-     * Subtle iOS press-bounce animation on icons/pods.
+     * Authentic iOS 26/27 Liquid Glass spring press-bounce animation on icons/pods.
      */
     fun attachPressBounce(view: View, pressedScale: Float = 0.90f) {
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.animate().cancel()
-                    v.animate().scaleX(pressedScale).scaleY(pressedScale).setDuration(90).start()
+                    springScale(v, pressedScale, damping = 0.78f, stiffness = 620f)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate().cancel()
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                    springScale(v, 1f, damping = 0.58f, stiffness = 460f)
                 }
             }
             false
+        }
+    }
+
+    fun springScale(
+        view: View,
+        target: Float,
+        damping: Float = 0.76f,
+        stiffness: Float = 420f
+    ) {
+        SpringAnimation(view, DynamicAnimation.SCALE_X, target).apply {
+            spring.dampingRatio = damping
+            spring.stiffness = stiffness
+            start()
+        }
+        SpringAnimation(view, DynamicAnimation.SCALE_Y, target).apply {
+            spring.dampingRatio = damping
+            spring.stiffness = stiffness
+            start()
         }
     }
 
