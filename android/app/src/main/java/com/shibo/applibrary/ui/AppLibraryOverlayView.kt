@@ -682,7 +682,7 @@ class AppLibraryOverlayView(
         val screenW = resources.displayMetrics.widthPixels
         val contentW = screenW - IosStyleUtils.dp(context, 44f)
         val cellW = contentW / cols
-        val iconSize = IosStyleUtils.dp(context, 60f).coerceAtMost(cellW - IosStyleUtils.dp(context, 14f))
+        val iconSize = IosStyleUtils.dp(context, 52f).coerceAtMost(cellW - IosStyleUtils.dp(context, 18f))
 
         var idx = 0
         var rowIndex = 0
@@ -935,7 +935,7 @@ class AppLibraryOverlayView(
                 }
             }
 
-            val iconSize = IosStyleUtils.dp(context, 44f)
+            val iconSize = IosStyleUtils.dp(context, 38f)
             val icon = ImageView(context).apply {
                 setImageDrawable(entry.icon)
                 scaleType = ImageView.ScaleType.CENTER_CROP

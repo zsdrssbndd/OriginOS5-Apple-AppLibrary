@@ -56,8 +56,8 @@ class AppLibraryPodView(
             }
         }
 
-        val innerPad = IosStyleUtils.dp(context, 15.5f)
-        val cellGap = IosStyleUtils.dp(context, 10.5f)
+        val innerPad = IosStyleUtils.dp(context, 21f)
+        val cellGap = IosStyleUtils.dp(context, 13f)
         val cellSize = ((podSizePx - innerPad * 2 - cellGap) / 2f).toInt().coerceAtLeast(1)
 
         val slots = arrayOf(
@@ -92,7 +92,7 @@ class AppLibraryPodView(
             }
             IosStyleUtils.attachPressBounce(miniContainer, 0.90f)
 
-            val miniGap = IosStyleUtils.dp(context, 4f)
+            val miniGap = IosStyleUtils.dp(context, 4.5f)
             val miniSize = ((cellSize - miniGap) / 2f).toInt().coerceAtLeast(1)
             val miniOffsets = arrayOf(
                 intArrayOf(0, 0),
