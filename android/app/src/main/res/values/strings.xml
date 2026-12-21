@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Apple App 资源库</string>
+    <string name="module_description">在 OriginOS 5 桌面划到最右侧平滑唤出原版 iOS 风格 App 资源库（2×2 分类文件夹、建议/最近添加、毛玻璃背景与 A–Z 字母检索）。</string>
+</resources>

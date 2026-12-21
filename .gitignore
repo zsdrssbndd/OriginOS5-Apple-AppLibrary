@@ -1,0 +1,10 @@
+# Gradle & Android build outputs
+android/.gradle/
+android/.kotlin/
+android/app/build/
+android/build/
+android/local.properties
+*.iml
+.idea/
+.DS_Store
+Thumbs.db
