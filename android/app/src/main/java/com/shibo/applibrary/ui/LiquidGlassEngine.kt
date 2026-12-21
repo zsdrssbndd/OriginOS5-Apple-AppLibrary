@@ -52,8 +52,8 @@ object LiquidGlassBackdropCache {
                     drawable.draw(c)
                 }
             }
-            // Fast 2-pass box blur on small 270x600 bitmap so Liquid Glass refracts creamy blurred wallpaper
-            fastBoxBlur(rawBmp, radius = 8)
+            // Light box blur (radius 4) so curved Liquid Glass edges visibly refract bright wallpaper detail
+            fastBoxBlur(rawBmp, radius = 4)
         }.onFailure {
             Log.w(TAG, "Wallpaper peek fallback (using ambient glass gradient): ${it.message}")
         }.getOrNull()
@@ -225,37 +225,42 @@ open class LiquidGlassFrameLayout(
                     glassColor = sampleBackdrop(coord);
                 }
 
-                // 2. Subtle vibrancy boost + translucent neutral frost (Glasmio adaptive material)
+                // 2. Crystal-clear luminous Liquid Glass vibrancy & bright optical lift
                 float luma = dot(glassColor.rgb, half3(0.299, 0.587, 0.114));
-                glassColor.rgb = mix(half3(luma), glassColor.rgb, 1.18);
-                half3 frostTint = half3(0.16, 0.18, 0.24);
-                glassColor.rgb = mix(glassColor.rgb, frostTint, tintAlpha);
+                glassColor.rgb = mix(half3(luma), glassColor.rgb, 1.32);
+                // Bright translucent white crystal tint (replaces dark smoky tint)
+                half3 crystalTint = half3(0.96, 0.98, 1.0);
+                glassColor.rgb = mix(glassColor.rgb, crystalTint, tintAlpha);
+                glassColor.rgb += half3(0.05);
 
-                // 3. Convex soft top-down liquid sheen
-                float sheen = smoothstep(halfSize.y, -halfSize.y, centered.y) * 0.11;
+                // 3. Glossy top-down convex liquid glass reflection
+                float sheen = pow(smoothstep(halfSize.y * 0.6, -halfSize.y, centered.y), 1.4) * 0.22;
                 glassColor.rgb += half3(sheen);
 
-                // 4. Directional Fresnel specular rim (top-left bright, bottom-right subtle reflection)
-                float rimMask = smoothstep(3.8, 0.0, innerDist);
+                // 4. Crisp high-contrast Fresnel specular rim (bright top-left + luminous bottom-right)
+                float rimMask = smoothstep(4.6, 0.0, innerDist);
+                float sharpEdge = smoothstep(2.0, 0.0, innerDist);
                 float lightDot = dot(grad, normalize(float2(-0.68, -0.73)));
-                float topLeftSpec = pow(max(lightDot, 0.0), 1.6) * 0.62;
-                float botRightSpec = pow(max(-lightDot, 0.0), 2.2) * 0.28;
-                float ambientRim = 0.16;
-                glassColor.rgb += half3(rimMask * (ambientRim + topLeftSpec + botRightSpec));
+                float topLeftSpec = pow(max(lightDot, 0.0), 1.35) * 0.92;
+                float botRightSpec = pow(max(-lightDot, 0.0), 1.8) * 0.48;
+                float ambientRim = 0.24;
+                glassColor.rgb += half3(rimMask * (ambientRim + topLeftSpec + botRightSpec) + sharpEdge * 0.18);
 
-                // 5. Inner subtle bevel depth
-                float innerShadow = smoothstep(10.0, 2.5, innerDist) * (1.0 - rimMask) * 0.06;
-                glassColor.rgb -= half3(innerShadow);
+                // 5. Ultra-subtle optical edge caustic depth
+                float innerDepth = smoothstep(14.0, 4.0, innerDist) * (1.0 - rimMask) * 0.035;
+                glassColor.rgb -= half3(innerDepth);
 
                 // 6. Glasmio interactive touch specular highlight
                 if (touchGlow > 0.001) {
                     float distToTouch = length(coord - touchPos);
                     float glowRadius = max(size.x, size.y) * 0.65;
                     float glow = exp(-distToTouch * distToTouch / max(glowRadius * glowRadius * 0.22, 1.0));
-                    glassColor.rgb += half3(glow * touchGlow * 0.24);
+                    glassColor.rgb += half3(glow * touchGlow * 0.32);
                 }
 
-                return half4(clamp(glassColor.rgb, 0.0, 1.0) * aa, aa);
+                // Slightly translucent alpha (0.86) so real live blurred wallpaper blends right through
+                float glassAlpha = aa * 0.86;
+                return half4(clamp(glassColor.rgb, 0.0, 1.0) * glassAlpha, glassAlpha);
             }
         """
     }

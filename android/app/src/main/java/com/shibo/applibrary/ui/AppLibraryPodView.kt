@@ -39,10 +39,10 @@ class AppLibraryPodView(
         glassPodBox = LiquidGlassFrameLayout(
             context = context,
             cornerRadiusDp = 38f,
-            refractionHeightDp = 22f,
-            refractionAmountDp = 34f,
-            chromaticAberration = 0.45f,
-            tintAlpha = 0.22f
+            refractionHeightDp = 26f,
+            refractionAmountDp = 44f,
+            chromaticAberration = 0.72f,
+            tintAlpha = 0.14f
         ).apply {
             layoutParams = LayoutParams(podSizePx, podSizePx)
             clipChildren = false

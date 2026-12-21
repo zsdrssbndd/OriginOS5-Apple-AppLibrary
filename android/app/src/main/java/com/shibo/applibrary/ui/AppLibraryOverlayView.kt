@@ -124,10 +124,10 @@ class AppLibraryOverlayView(
         searchCapsuleGlass = LiquidGlassFrameLayout(
             context = context,
             cornerRadiusDp = 24f,
-            refractionHeightDp = 14f,
-            refractionAmountDp = 22f,
-            chromaticAberration = 0.35f,
-            tintAlpha = 0.24f
+            refractionHeightDp = 16f,
+            refractionAmountDp = 28f,
+            chromaticAberration = 0.58f,
+            tintAlpha = 0.16f
         ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,

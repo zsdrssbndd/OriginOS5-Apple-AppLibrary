@@ -12,8 +12,8 @@ object AppLibraryConfig {
 
     data class Snapshot(
         val enabled: Boolean = true,
-        val blurRadius: Int = 108,
-        val scrimAlpha: Int = 86,
+        val blurRadius: Int = 92,
+        val scrimAlpha: Int = 36,
         val iosSquircleIcons: Boolean = true
     )
 
@@ -22,8 +22,8 @@ object AppLibraryConfig {
         return runCatching {
             Snapshot(
                 enabled = Settings.System.getInt(cr, KEY_ENABLED, 1) != 0,
-                blurRadius = Settings.System.getInt(cr, KEY_BLUR_RADIUS, 108).coerceIn(0, 150),
-                scrimAlpha = Settings.System.getInt(cr, KEY_SCRIM_ALPHA, 86).coerceIn(20, 160),
+                blurRadius = Settings.System.getInt(cr, KEY_BLUR_RADIUS, 92).coerceIn(0, 150),
+                scrimAlpha = Settings.System.getInt(cr, KEY_SCRIM_ALPHA, 36).coerceIn(10, 160),
                 iosSquircleIcons = Settings.System.getInt(cr, KEY_ICON_RADIUS_MODE, 0) == 0
             )
         }.getOrDefault(Snapshot())
