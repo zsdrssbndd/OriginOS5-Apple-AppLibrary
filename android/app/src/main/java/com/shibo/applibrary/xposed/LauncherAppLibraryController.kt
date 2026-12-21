@@ -376,32 +376,36 @@ class LauncherAppLibraryController(
 
     private fun applyProgress(p: Float, screenW: Int) {
         progress = p.coerceIn(0f, 1f)
+        val screenH = dragLayer.height.takeIf { it > 0 } ?: activity.resources.displayMetrics.heightPixels
 
-        // Home screen smoothly recedes with subtle depth scale & fade
-        val homeScale = 1f - progress * 0.07f
+        // Home screen smoothly recedes behind blurred wallpaper
+        val homeScale = 1f - progress * 0.055f
         workspace.translationX = 0f
         workspace.scaleX = homeScale
         workspace.scaleY = homeScale
-        workspace.alpha = (1f - progress * 0.65f).coerceIn(0f, 1f)
+        workspace.alpha = (1f - progress * 0.72f).coerceIn(0f, 1f)
 
+        // Bottom Dock (Hotseat) gently dips & fades as pods bloom out of it
         hotseat?.translationX = 0f
-        hotseat?.scaleX = homeScale
-        hotseat?.scaleY = homeScale
+        hotseat?.scaleX = 1f - progress * 0.04f
+        hotseat?.scaleY = 1f - progress * 0.04f
         hotseat?.alpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
 
-        // App Library blooms smoothly down from the Status Bar / Dynamic Island and retracts right back into it!
-        val pivotY = statusBarHeightPx * 0.65f
+        // Anchor point at bottom Dock (right-of-center of Hotseat, matching iPadOS 27 Dock App Library!)
+        val dockOriginX = screenW * 0.74f
+        val dockOriginY = if (hotseat != null && hotseat.height > 0) {
+            hotseat.top + hotseat.height * 0.48f
+        } else {
+            screenH - IosStyleUtils.dpF(activity, 56f)
+        }
+
         overlayView.visibility = if (progress > 0.002f) View.VISIBLE else View.GONE
-        overlayView.pivotX = screenW * 0.5f
-        overlayView.pivotY = pivotY
-        val libScaleX = 0.28f + 0.72f * progress
-        val libScaleY = 0.18f + 0.82f * progress
-        overlayView.scaleX = libScaleX
-        overlayView.scaleY = libScaleY
+        overlayView.scaleX = 1f
+        overlayView.scaleY = 1f
         overlayView.translationX = 0f
-        overlayView.translationY = -(1f - progress) * (statusBarHeightPx + IosStyleUtils.dpF(activity, 56f))
-        overlayView.alpha = (progress * 1.35f).coerceIn(0f, 1f)
-        overlayView.updateSlideProgress(progress)
+        overlayView.translationY = 0f
+        overlayView.alpha = 1f
+        overlayView.updateDockCascadeProgress(progress, dockOriginX, dockOriginY)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val blurPx = (progress * config.blurRadius).toInt().coerceAtLeast(0)

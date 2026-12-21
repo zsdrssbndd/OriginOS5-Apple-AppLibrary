@@ -440,13 +440,68 @@ class AppLibraryOverlayView(
     }
 
     /**
-     * Called during horizontal slide open/close to add subtle iOS depth parallax & keep Liquid Glass synced.
+     * Authentic iPadOS 27 / iOS 27 bottom-Dock ribbon cascade animation:
+     * Each Liquid Glass pod blooms upward in a staggered curved trail from the bottom Dock (Hotseat)
+     * and swoops right back down into the bottom Dock when closing.
      */
-    fun updateSlideProgress(progress: Float) {
+    fun updateDockCascadeProgress(progress: Float, dockOriginX: Float, dockOriginY: Float) {
         val p = progress.coerceIn(0f, 1f)
-        val scale = 0.93f + 0.07f * p
-        gridLayer.scaleX = scale
-        gridLayer.scaleY = scale
+        gridLayer.scaleX = 1f
+        gridLayer.scaleY = 1f
+        // Disable clipping during Dock fountain cascade so pods swoop all the way into the bottom Dock;
+        // re-enable when settled open so scrolling never overlaps the top search capsule!
+        val settledOpen = p >= 0.995f
+        podScrollView.clipChildren = settledOpen
+        podScrollView.clipToPadding = settledOpen
+        gridLayer.clipChildren = settledOpen
+
+        // Background scrim fades in smoothly with progress
+        scrimView.alpha = p
+
+        // Top search capsule fades & glides in cleanly as pods arrive
+        val searchT = ((p - 0.18f) / 0.82f).coerceIn(0f, 1f)
+        searchCapsuleGlass.alpha = searchT
+        searchCapsuleGlass.translationY = -IosStyleUtils.dpF(context, 22f) * (1f - searchT)
+        searchCapsuleGlass.scaleX = 0.88f + 0.12f * searchT
+        searchCapsuleGlass.scaleY = 0.88f + 0.12f * searchT
+
+        val scrollY = podScrollView.scrollY
+        val arcPx = IosStyleUtils.dpF(context, 34f)
+        val gridTopOffset = podScrollView.top.toFloat()
+
+        for (index in podViews.indices) {
+            val pv = podViews[index]
+            if (p >= 0.998f) {
+                pv.translationX = 0f
+                pv.translationY = 0f
+                pv.scaleX = 1f
+                pv.scaleY = 1f
+                pv.alpha = 1f
+                continue
+            }
+
+            // Stagger first 8 visible pods into a diagonal fountain ribbon trail
+            val stagger = (index.coerceAtMost(7) * 0.042f)
+            val localT = ((p - stagger) / (1f - stagger)).coerceIn(0f, 1f)
+            val inv = 1f - localT
+
+            // Compute resting center of this pod on screen
+            val rowView = pv.parent as? View
+            val restCenterX = pv.left + pv.width * 0.5f + (rowView?.left ?: 0)
+            val restCenterY = gridTopOffset + (rowView?.top ?: 0) + pv.top + pv.height * 0.5f - scrollY
+
+            val dx = dockOriginX - restCenterX
+            val dy = dockOriginY - restCenterY
+            val curveX = kotlin.math.sin(localT * Math.PI).toFloat() * arcPx * (if (index % 2 == 0) -0.6f else 0.9f)
+
+            pv.translationX = dx * inv + curveX * inv
+            pv.translationY = dy * inv
+            val podScale = 0.14f + 0.86f * localT
+            pv.scaleX = podScale
+            pv.scaleY = podScale
+            pv.alpha = (localT * 1.9f).coerceIn(0f, 1f)
+        }
+
         invalidateAllLiquidGlass()
     }
 
