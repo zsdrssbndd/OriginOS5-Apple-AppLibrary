@@ -54,12 +54,19 @@ class LauncherAppLibraryController(
     private var downX = 0f
     private var downY = 0f
     private var dragStartX = 0f
+    private var closeDragDirection = 0 // +1 = swipe right, -1 = swipe left
     private var canStartOpen = false
     private var isDraggingOpen = false
     private var canStartClose = false
     private var isDraggingClose = false
     private var subModeSwipeConsumed = false
     private var velocityTracker: VelocityTracker? = null
+
+    private val statusBarHeightPx: Int
+        get() {
+            val resId = activity.resources.getIdentifier("status_bar_height", "dimen", "android")
+            return if (resId > 0) activity.resources.getDimensionPixelSize(resId) else IosStyleUtils.dp(activity, 34f)
+        }
 
     private var backCallbackRegistered = false
     private val backCallback: OnBackInvokedCallback? =
@@ -163,8 +170,8 @@ class LauncherAppLibraryController(
             }
         }
 
-        // Case 1: App Library is OPEN (progress >= 0.98f)
-        if (progress >= 0.98f && !isDraggingOpen) {
+        // Case 1: App Library is OPEN or currently being dragged closed (NEVER fall through mid-close!)
+        if (isDraggingClose || subModeSwipeConsumed || (progress >= 0.02f && !isDraggingOpen)) {
             return handleTouchWhileOpen(ev, screenW)
         }
 
@@ -248,8 +255,9 @@ class LauncherAppLibraryController(
                 downX = ev.rawX
                 downY = ev.rawY
                 isDraggingClose = false
+                closeDragDirection = 0
                 subModeSwipeConsumed = false
-                // Allow swiping right from ANYWHERE on screen (including left edge!) to dismiss effortlessly
+                // Allow swiping left OR right from anywhere on screen to dismiss back to status bar!
                 canStartClose = true
                 resetVelocityTracker(ev)
                 overlayView.dispatchTouchEvent(ev)
@@ -263,8 +271,7 @@ class LauncherAppLibraryController(
                     val dy = ev.rawY - downY
                     if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
                         canStartClose = false
-                    } else if (dx > touchSlop && abs(dx) > abs(dy) * 1.15f) {
-                        // Cancel ongoing child touch so icons/scrollview don't fire clicks
+                    } else if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.2f) {
                         val cancelEv = MotionEvent.obtain(ev).apply {
                             action = MotionEvent.ACTION_CANCEL
                         }
@@ -272,15 +279,14 @@ class LauncherAppLibraryController(
                         cancelEv.recycle()
 
                         if (overlayView.isInSubMode()) {
-                            // Swiping right inside Expanded Folder or Search cleanly pops back to grid!
                             subModeSwipeConsumed = true
                             canStartClose = false
                             overlayView.handleBackPress()
                             return true
                         } else {
-                            // Start 1:1 interactive close drag back to Home Screen!
                             isDraggingClose = true
                             dragStartX = ev.rawX
+                            closeDragDirection = if (dx >= 0f) 1 else -1
                         }
                     }
                 }
@@ -288,8 +294,9 @@ class LauncherAppLibraryController(
                 if (subModeSwipeConsumed) return true
 
                 if (isDraggingClose) {
-                    val dragRight = (ev.rawX - dragStartX).coerceAtLeast(0f)
-                    val newProgress = (1f - dragRight / screenW.toFloat()).coerceIn(0f, 1f)
+                    val signedDelta = (ev.rawX - dragStartX) * closeDragDirection
+                    val dragDist = signedDelta.coerceAtLeast(0f)
+                    val newProgress = (1f - dragDist / (screenW * 0.68f)).coerceIn(0f, 1f)
                     applyProgress(newProgress, screenW)
                     return true
                 }
@@ -306,12 +313,14 @@ class LauncherAppLibraryController(
                     return true
                 }
                 if (isDraggingClose) {
+                    val dir = closeDragDirection
                     isDraggingClose = false
                     canStartClose = false
-                    val vx = computeVelocityX()
+                    closeDragDirection = 0
+                    val vx = computeVelocityX() * dir
                     recycleVelocityTracker()
-                    val shouldClose = progress < 0.78f || vx > 420f * density
-                    val progressVel = (-vx / screenW.toFloat())
+                    val shouldClose = progress < 0.78f || vx > 380f * density
+                    val progressVel = (-vx / (screenW * 0.68f))
                     animateTo(if (shouldClose) 0f else 1f, progressVel)
                     return true
                 }
@@ -367,17 +376,31 @@ class LauncherAppLibraryController(
 
     private fun applyProgress(p: Float, screenW: Int) {
         progress = p.coerceIn(0f, 1f)
-        val homeTx = -progress * screenW
-        workspace.translationX = homeTx
-        hotseat?.translationX = homeTx
 
-        val homeAlpha = (1f - progress * 0.38f).coerceIn(0f, 1f)
-        workspace.alpha = homeAlpha
-        hotseat?.alpha = (1f - progress * 1.2f).coerceIn(0f, 1f)
+        // Home screen smoothly recedes with subtle depth scale & fade
+        val homeScale = 1f - progress * 0.07f
+        workspace.translationX = 0f
+        workspace.scaleX = homeScale
+        workspace.scaleY = homeScale
+        workspace.alpha = (1f - progress * 0.65f).coerceIn(0f, 1f)
 
-        overlayView.visibility = if (progress > 0.001f) View.VISIBLE else View.GONE
-        overlayView.translationX = (1f - progress) * screenW
-        overlayView.alpha = (0.35f + progress * 0.65f).coerceIn(0f, 1f)
+        hotseat?.translationX = 0f
+        hotseat?.scaleX = homeScale
+        hotseat?.scaleY = homeScale
+        hotseat?.alpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
+
+        // App Library blooms smoothly down from the Status Bar / Dynamic Island and retracts right back into it!
+        val pivotY = statusBarHeightPx * 0.65f
+        overlayView.visibility = if (progress > 0.002f) View.VISIBLE else View.GONE
+        overlayView.pivotX = screenW * 0.5f
+        overlayView.pivotY = pivotY
+        val libScaleX = 0.28f + 0.72f * progress
+        val libScaleY = 0.18f + 0.82f * progress
+        overlayView.scaleX = libScaleX
+        overlayView.scaleY = libScaleY
+        overlayView.translationX = 0f
+        overlayView.translationY = -(1f - progress) * (statusBarHeightPx + IosStyleUtils.dpF(activity, 56f))
+        overlayView.alpha = (progress * 1.35f).coerceIn(0f, 1f)
         overlayView.updateSlideProgress(progress)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -437,9 +460,17 @@ class LauncherAppLibraryController(
         } else {
             unregisterBackCallback()
             workspace.translationX = 0f
+            workspace.scaleX = 1f
+            workspace.scaleY = 1f
             workspace.alpha = 1f
             hotseat?.translationX = 0f
+            hotseat?.scaleX = 1f
+            hotseat?.scaleY = 1f
             hotseat?.alpha = 1f
+            overlayView.scaleX = 1f
+            overlayView.scaleY = 1f
+            overlayView.translationX = 0f
+            overlayView.translationY = 0f
             overlayView.resetToGridImmediate()
             overlayView.visibility = View.GONE
         }
