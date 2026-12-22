@@ -5,7 +5,15 @@ import kotlin.math.abs
 
 /** Glasmio IosNavigationMotion.kt (Apache-2.0) adapted to normalized View coordinates. */
 internal object LibraryMotion {
-    val navigation = HeaderSpring(.30f, 0f)
+    val navigation = HeaderSpring(.235f, 0f)
+
+    // A new DOWN on the exposed desktop should immediately start a real launcher stream.
+    fun canHandOffToHome(target: Float, progress: Float, x: Float, width: Int, slop: Int): Boolean =
+        target == 0f && progress <= .5f && x + slop < width * (1f - progress)
+
+    fun atRestPixel(position: Float, target: Float, velocity: Float, width: Int): Boolean =
+        width > 0 && abs(position - target) * width <= 1f && (target - position) * velocity >= 0f
+
     const val parallax = .30f
 
     fun reachedEdge(position: Float, velocity: Float, target: Float): Boolean =

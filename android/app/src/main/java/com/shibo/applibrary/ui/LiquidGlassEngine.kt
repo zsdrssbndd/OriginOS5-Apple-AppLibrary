@@ -70,6 +70,21 @@ object LiquidGlassBackdropCache {
         return current()
     }
 
+    // A static wallpaper only needs one additional low-resolution blur per setting.
+    // Never capture the launcher itself: icons and widgets must stay out of this layer.
+    @Synchronized
+    fun preparePageBackdrop(context: Context, blurRadius: Int, changed: Boolean): Bitmap? {
+        if (changed) {
+            cachedWallpaperBitmap = null
+            lastFetchMs = 0L
+        }
+        if (blurRadius <= 0 || WallpaperManager.getInstance(context).wallpaperInfo != null) return null
+        val source = getWallpaperBitmap(context) ?: return null
+        val screenWidth = context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val radius = (blurRadius * source.width.toFloat() / screenWidth).toInt().coerceIn(1, 48)
+        return fastBoxBlur(source, radius).apply { prepareToDraw() }
+    }
+
     private fun fastBoxBlur(src: Bitmap, radius: Int): Bitmap {
         val w = src.width
         val h = src.height

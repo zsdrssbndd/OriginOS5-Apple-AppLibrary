@@ -60,6 +60,9 @@ class AppLibraryOverlayView(
 
     // Background scrim
     private val scrimView: View
+    private val backdropView = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    private var backdropRequest = 0
+    val hasPageBackdrop get() = backdropView.drawable != null
 
     // Layer 1: Main 2-column Liquid Glass pod grid + full-pill Liquid Glass search capsule
     private val gridLayer: LinearLayout
@@ -73,6 +76,8 @@ class AppLibraryOverlayView(
     private val expandedGridContainer: LinearLayout
     private val expandedScrollView: ScrollView
     private var isExpandedOpen = false
+    private var boundFolder: AppCategoryPod? = null
+    private val expandedIcons = ArrayList<ImageView>()
 
     // Layer 3: Search + A-Z alphabetical list
     private val searchLayer: FrameLayout
@@ -113,7 +118,8 @@ class AppLibraryOverlayView(
         clipChildren = false
         clipToPadding = false
 
-        // 0. Frosted backdrop tint scrim (pairs with hardware FLAG_BLUR_BEHIND on OriginOS 5)
+        // The launcher can cross-fade a pre-blurred wallpaper without relayoutWindow per frame.
+        addView(backdropView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         scrimView = View(context).apply {
             setBackgroundColor(Color.argb(config.scrimAlpha, 12, 14, 22))
         }
@@ -226,7 +232,7 @@ class AppLibraryOverlayView(
 
         // 2. Expanded Category Folder Layer
         expandedLayer = FolderZoom(context, gridLayer).apply {
-            visibility = View.GONE
+            visibility = View.INVISIBLE
             setOnClickListener { closeExpandedFolder() }
         }
 
@@ -455,11 +461,30 @@ class AppLibraryOverlayView(
         }
     }
 
+    fun preparePageBackdrop(changed: Boolean = false) {
+        if (disposed) return
+        val request = ++backdropRequest
+        val radius = config.blurRadius
+        if (changed || radius == 0) backdropView.setImageDrawable(null)
+        executor.execute {
+            val bitmap = runCatching {
+                LiquidGlassBackdropCache.preparePageBackdrop(context, radius, changed)
+            }.getOrNull()
+            mainHandler.post {
+                if (disposed || request != backdropRequest) return@post
+                if (bitmap != null) backdropView.setImageBitmap(bitmap)
+                else backdropView.setImageDrawable(null)
+                invalidateAllLiquidGlass()
+            }
+        }
+    }
+
     /** Content follows the finger. Only the wallpaper veil uses eased opacity. */
     fun updatePageProgress(progress: Float, screenWidth: Int) {
         val p = progress.coerceIn(0f, 1f)
         val x = (1f - p) * screenWidth
         scrimView.alpha = LibraryMotion.smooth(p)
+        backdropView.alpha = scrimView.alpha
         gridLayer.translationX = x
         expandedLayer.translationX = x
         searchLayer.translationX = x
@@ -504,6 +529,8 @@ class AppLibraryOverlayView(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // Never claim a fresh launcher stream on the exposed side of a closing page.
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && ev.x < gridLayer.translationX) return false
         if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
             (expandedLayer.running ||
              (searchMotion.running && !isSearchMode) ||
@@ -516,6 +543,7 @@ class AppLibraryOverlayView(
         generation++
         mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
+        backdropView.setImageDrawable(null)
         expandedLayer.reset()
         searchMotion.cancel()
         menuMotion.cancel()
@@ -580,8 +608,12 @@ class AppLibraryOverlayView(
         isContextMenuOpen = false
         isExpandedOpen = false
         isSearchMode = false
-        expandedLayer.reset()
-        expandedGridContainer.removeAllViews()
+        if (expandedLayer.visibility == View.VISIBLE) expandedLayer.reset()
+        if (searchLayer.visibility != View.VISIBLE && contextMenuLayer.visibility != View.VISIBLE &&
+            !searchMotion.running && !menuMotion.running) {
+            podScrollView.scrollTo(0, 0)
+            return
+        }
         searchMotion.snap(0f)
         menuMotion.snap(0f)
         contextMenuLayer.removeAllViews()
@@ -627,6 +659,11 @@ class AppLibraryOverlayView(
     }
 
     private fun rebuildPodGrid() {
+        boundFolder = null
+        if (!isExpandedOpen && !expandedLayer.running) {
+            expandedIcons.clear()
+            expandedGridContainer.removeAllViews()
+        }
         podGridContainer.removeAllViews()
         podViews.clear()
         gridWidth = width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
@@ -693,11 +730,20 @@ class AppLibraryOverlayView(
     private fun openExpandedFolder(pod: AppCategoryPod, anchorPodView: AppLibraryPodView) {
         if (!anchorPodView.isAttachedToWindow || isInSubMode() || expandedLayer.running || searchMotion.running) return
         isExpandedOpen = true
+        expandedScrollView.scrollTo(0, 0)
+        // Keep only the most recent folder. Removing every row during the final
+        // closing frame would force a layout pass through the host launcher.
+        if (boundFolder !== pod) {
+            bindFolder(pod)
+            boundFolder = pod
+        }
+        expandedLayer.open(anchorPodView, expandedIcons)
+    }
+
+    private fun bindFolder(pod: AppCategoryPod) {
         expandedTitleView.text = pod.title
         expandedGridContainer.removeAllViews()
-        expandedScrollView.scrollTo(0, 0)
-
-        val expandedIcons = ArrayList<ImageView>(pod.apps.size)
+        expandedIcons.clear()
         val cols = 4
         val screenW = width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val contentW = screenW - IosStyleUtils.dp(context, 44f)
@@ -768,16 +814,12 @@ class AppLibraryOverlayView(
             }
             expandedGridContainer.addView(row)
         }
-
-        expandedLayer.open(anchorPodView, expandedIcons)
     }
 
     private fun closeExpandedFolder() {
         if (!isExpandedOpen) return
         isExpandedOpen = false
-        expandedLayer.close(expandedScrollView.scrollY == 0) {
-            expandedGridContainer.removeAllViews()
-        }
+        expandedLayer.close(expandedScrollView.scrollY == 0)
     }
 
     private fun enterSearchMode(showKeyboard: Boolean) {

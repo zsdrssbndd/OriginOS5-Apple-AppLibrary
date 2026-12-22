@@ -43,13 +43,10 @@ internal class FolderZoom(context: Context, private val grid: ViewGroup) : Frame
         animateFraction(1f, true) {}
     }
 
-    fun close(atTop: Boolean, complete: () -> Unit) {
+    fun close(atTop: Boolean) {
         val anchor = pod?.takeIf { it.isAttachedToWindow }
         if (anchor != null) captureOrigin(anchor)
-        animateFraction(0f, atTop && anchor != null) {
-            reset()
-            complete()
-        }
+        animateFraction(0f, atTop && anchor != null, ::reset)
     }
 
     private fun captureOrigin(anchor: AppLibraryPodView) {
@@ -73,7 +70,7 @@ internal class FolderZoom(context: Context, private val grid: ViewGroup) : Frame
 
     fun reset() {
         stop()
-        visibility = GONE
+        visibility = INVISIBLE
         for (tile in tiles) {
             tile.source.alpha = 1f
             tile.target.alpha = 1f

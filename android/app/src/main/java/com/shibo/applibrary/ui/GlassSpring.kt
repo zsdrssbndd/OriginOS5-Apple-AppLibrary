@@ -73,7 +73,10 @@ internal class GlassSpring(
         previous = frameTimeNanos
         track.advance(dt)
         // A page is clamped at the edge. Do not intercept input during an invisible overshoot.
-        if (track.settled || (pageRelease && LibraryMotion.reachedEdge(track.value, track.velocity, track.target))) {
+        if (track.settled || pageRelease && (
+                LibraryMotion.reachedEdge(track.value, track.velocity, track.target) ||
+                LibraryMotion.atRestPixel(track.value, track.target, track.velocity, owner.width)
+            )) {
             finish()
             return
         }

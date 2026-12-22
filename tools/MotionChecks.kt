@@ -8,6 +8,15 @@ import com.shibo.applibrary.model.IconBounds
 /** JVM checks. Compile with HeaderMotion.kt, IconBounds.kt and LibraryMotion.kt, then run this file's main. */
 fun main() {
     val m = LibraryMotion
+    // Second right swipe starts on the exposed home screen while the old page is settling.
+    check(m.canHandOffToHome(0f, .32f, 135f, 1080, 24))
+    check(!m.canHandOffToHome(0f, .32f, 800f, 1080, 24))
+    check(!m.canHandOffToHome(0f, .8f, 120f, 1080, 24))
+    check(!m.canHandOffToHome(1f, .2f, 135f, 1080, 24))
+    check(m.atRestPixel(.0008f, 0f, -.02f, 1080))
+    check(!m.atRestPixel(.0008f, 0f, .02f, 1080))
+    check(!m.atRestPixel(.0008f, 0f, -.02f, 1440))
+    check(!m.atRestPixel(.0008f, 0f, -.02f, 0))
     check(m.reachedEdge(0f, -4f, 0f))
     check(m.reachedEdge(-.01f, -1f, 0f))
     check(m.reachedEdge(1.01f, 3f, 1f))
@@ -60,12 +69,15 @@ fun main() {
     }
     for (fps in listOf(60, 90, 120, 144)) {
         for (secondDownMs in listOf(0, 16, 50, 90, 180, 240)) {
-            val close = HeaderTrack(1f)
+            val close = HeaderTrack(.35f)
+            close.snap(.35f, -3.5f)
             close.spring = m.navigation
             close.target = 0f
             repeat(fps * 2) { frame ->
                 if (frame == fps * secondDownMs / 1000) {
+                    check(m.canHandOffToHome(close.target, close.value, 135f, 1080, 24))
                     check(!m.reverses(close.target, 185f, 3f, 12))
+                    check(m.reverses(close.target, -185f, 3f, 12))
                 }
                 close.advance(1f / fps)
             }

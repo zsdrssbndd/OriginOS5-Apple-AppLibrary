@@ -48,6 +48,7 @@ class LauncherAppLibraryController(
     }
     private var dragOrigin = 0f
     private var interruptedTarget: Float? = null
+    private var handingOffToHome = false
     private var ignoreUntilDown = false
     private var restoredBlur = 0
     private var hadBlurFlag = false
@@ -80,9 +81,12 @@ class LauncherAppLibraryController(
     private var receiverRegistered = false
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            config = AppLibraryConfig.read(activity)
-            overlayView.applyConfig(config)
-            overlayView.reloadAppsAsync()
+            if (intent?.action == Intent.ACTION_WALLPAPER_CHANGED) {
+                overlayView.preparePageBackdrop(changed = true)
+                return
+            }
+            refreshConfig()
+            if (intent?.action != AppLibraryConfig.ACTION_REFRESH) overlayView.reloadAppsAsync()
         }
     }
 
@@ -91,7 +95,7 @@ class LauncherAppLibraryController(
             dragLayer.removeCallbacks(dismissAfterLaunch)
             dragLayer.postDelayed(dismissAfterLaunch, 260L)
         }.apply {
-            visibility = View.GONE
+            visibility = View.INVISIBLE
             elevation = IosStyleUtils.dpF(activity, 24f)
             applyConfig(config)
         }
@@ -103,6 +107,7 @@ class LauncherAppLibraryController(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+        overlayView.preparePageBackdrop()
         overlayView.reloadAppsAsync()
         registerReceivers()
         Log.i(TAG, "Attached Liquid Glass Apple App Library to OriginOS DragLayer")
@@ -110,9 +115,15 @@ class LauncherAppLibraryController(
 
     fun isOpenOrOpening(): Boolean = progress > 0f || settleSpring.running || isDraggingOpen || isDraggingClose
 
-    fun onLauncherResume() {
+    private fun refreshConfig() {
+        val oldRadius = config.blurRadius
         config = AppLibraryConfig.read(activity)
         overlayView.applyConfig(config)
+        if (oldRadius != config.blurRadius) overlayView.preparePageBackdrop()
+    }
+
+    fun onLauncherResume() {
+        refreshConfig()
         if (!config.enabled && progress > 0f) {
             closeImmediate()
         }
@@ -182,7 +193,12 @@ class LauncherAppLibraryController(
             clearGesture()
             ignoreUntilDown = false
             dragLayer.removeCallbacks(dismissAfterLaunch)
-            if (settleSpring.running) {
+            if (settleSpring.running && LibraryMotion.canHandOffToHome(
+                    settleSpring.target, progress, ev.x, screenW, touchSlop)) {
+                // Let the real DOWN reach DragLayer. A second right swipe now scrolls
+                // home normally, even if the old spring finishes halfway through it.
+                handingOffToHome = true
+            } else if (settleSpring.running) {
                 // Keep the animation and its cleanup callback alive until a real reversal.
                 interruptedTarget = settleSpring.target
                 downX = ev.rawX
@@ -216,7 +232,7 @@ class LauncherAppLibraryController(
             }
             return true
         }
-        val open = !captured && progress > .001f
+        val open = !handingOffToHome && !captured && progress > .001f
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.rawX
@@ -227,9 +243,10 @@ class LauncherAppLibraryController(
                     overlayView.dispatchTouchEvent(ev)
                     return true
                 }
-                config = AppLibraryConfig.read(activity)
+                // Config is refreshed on resume and ACTION_REFRESH, outside the touch path.
                 canStartOpen = config.enabled && downX < screenW - rightEdgeGuardPx &&
-                    downY > topEdgeGuardPx && downY < screenH - bottomEdgeGuardPx && isOnRightmostHomeScreen()
+                    downY > topEdgeGuardPx && downY < screenH - bottomEdgeGuardPx &&
+                    (handingOffToHome || isOnRightmostHomeScreen())
                 if (canStartOpen) resetVelocityTracker(ev)
                 return false
             }
@@ -261,8 +278,13 @@ class LauncherAppLibraryController(
                                 }
                             } else {
                                 cancelSuperTouch(ev, dispatchSuper)
-                                overlayView.applyConfig(config)
-                                overlayView.bringToFront()
+                                if (handingOffToHome) {
+                                    settleSpring.cancel()
+                                    handingOffToHome = false
+                                }
+                                if (dragLayer.getChildAt(dragLayer.childCount - 1) !== overlayView) {
+                                    overlayView.bringToFront()
+                                }
                             }
                         }
                         if (interrupted) settleSpring.cancel()
@@ -307,6 +329,7 @@ class LauncherAppLibraryController(
         isDraggingClose = false
         subModeSwipeConsumed = false
         interruptedTarget = null
+        handingOffToHome = false
         recycleVelocityTracker()
     }
 
@@ -361,8 +384,12 @@ class LauncherAppLibraryController(
             scaleY = scaleX
             alpha = 1f - LibraryMotion.smooth(progress * 1.25f)
         }
-        overlayView.visibility = if (progress > 0f) View.VISIBLE else View.GONE
+        overlayView.visibility = if (progress > 0f) View.VISIBLE else View.INVISIBLE
         overlayView.updatePageProgress(progress, screenW)
+        // Live or unavailable wallpaper still uses the platform blur. If the cache
+        // arrived mid-gesture, restore any borrowed window attributes exactly once.
+        val useWindowBlur = !overlayView.hasPageBackdrop && config.blurRadius > 0
+        if (!useWindowBlur && !ownsBlur) return
         runCatching {
             val window = activity.window
             val lp = window.attributes
@@ -373,15 +400,17 @@ class LauncherAppLibraryController(
                 restoredBlur = lp.blurBehindRadius
                 ownsBlur = true
             }
-            val enabled = progress > 0f && config.blurRadius > 0
-            val blur = if (enabled) (depth * config.blurRadius).toInt() else restoredBlur
+            // Restore the original window flags when blur reaches zero, not on the last frame.
+            val radius = if (useWindowBlur) (depth * config.blurRadius).toInt() else 0
+            val enabled = radius > 0
+            val blur = if (enabled) radius else restoredBlur
             val flags = if (enabled || hadBlurFlag) lp.flags or flag else lp.flags and flag.inv()
             if (flags != lp.flags || lp.blurBehindRadius != blur) {
                 lp.flags = flags
                 lp.blurBehindRadius = blur
                 window.attributes = lp
             }
-            if (progress <= 0f) ownsBlur = false
+            if (progress <= 0f || !useWindowBlur) ownsBlur = false
         }
     }
 
@@ -395,26 +424,15 @@ class LauncherAppLibraryController(
     }
 
     private fun finishSettle(target: Float, screenW: Int) {
-        applyProgress(target, screenW)
+        // GlassSpring has already rendered the exact endpoint on normal completion.
+        if (progress != target || (target == 0f && ownsBlur)) applyProgress(target, screenW)
         if (target >= 0.99f) {
             registerBackCallback()
             overlayView.invalidateAllLiquidGlass()
         } else {
             unregisterBackCallback()
-            workspace.translationX = 0f
-            workspace.scaleX = 1f
-            workspace.scaleY = 1f
-            workspace.alpha = 1f
-            hotseat?.translationX = 0f
-            hotseat?.scaleX = 1f
-            hotseat?.scaleY = 1f
-            hotseat?.alpha = 1f
-            overlayView.scaleX = 1f
-            overlayView.scaleY = 1f
-            overlayView.translationX = 0f
-            overlayView.translationY = 0f
             overlayView.resetToGridImmediate()
-            overlayView.visibility = View.GONE
+            overlayView.visibility = View.INVISIBLE
         }
     }
 
@@ -480,7 +498,9 @@ class LauncherAppLibraryController(
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         }
-        val refreshFilter = IntentFilter(AppLibraryConfig.ACTION_REFRESH)
+        val refreshFilter = IntentFilter(AppLibraryConfig.ACTION_REFRESH).apply {
+            addAction(Intent.ACTION_WALLPAPER_CHANGED)
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 activity.registerReceiver(packageReceiver, pkgFilter, Context.RECEIVER_EXPORTED)
