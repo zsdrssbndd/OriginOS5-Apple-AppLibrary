@@ -43,7 +43,6 @@ class AppLibraryOverlayView(
     private val onAppLaunched: (() -> Unit)? = null
 ) : FrameLayout(context) {
 
-    private val folderMotion = GlassSpring(this, 0f, ::renderFolder)
     private val searchMotion = GlassSpring(this, 0f, ::renderSearch)
     private val menuMotion = GlassSpring(this, 0f, ::renderMenu)
     private var disposed = false
@@ -68,14 +67,12 @@ class AppLibraryOverlayView(
     private val podScrollView: ScrollView
     private val podGridContainer: LinearLayout
 
-    // Layer 2: Expanded category folder (4-column grid + large title, shared-pivot spring zoom)
-    private val expandedLayer: FrameLayout
+    // Layer 2: Expanded category folder (4-column grid + large title, linear zoom from the selected pod)
+    private val expandedLayer: FolderZoom
     private val expandedTitleView: TextView
     private val expandedGridContainer: LinearLayout
     private val expandedScrollView: ScrollView
     private var isExpandedOpen = false
-    private var expandedPivotX = 0f
-    private var expandedPivotY = 0f
 
     // Layer 3: Search + A-Z alphabetical list
     private val searchLayer: FrameLayout
@@ -228,10 +225,8 @@ class AppLibraryOverlayView(
         addView(gridLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         // 2. Expanded Category Folder Layer
-        expandedLayer = FrameLayout(context).apply {
+        expandedLayer = FolderZoom(context, gridLayer).apply {
             visibility = View.GONE
-            alpha = 0f
-            setBackgroundColor(Color.argb(66, 8, 10, 18))
             setOnClickListener { closeExpandedFolder() }
         }
 
@@ -472,27 +467,6 @@ class AppLibraryOverlayView(
         invalidateAllLiquidGlass()
     }
 
-    private fun renderFolder(value: Float) {
-        val t = value.coerceIn(0f, 1f)
-        val scale = .42f + .58f * value
-        expandedLayer.pivotX = expandedPivotX
-        expandedLayer.pivotY = expandedPivotY
-        expandedLayer.scaleX = scale
-        expandedLayer.scaleY = scale
-        expandedLayer.alpha = LibraryMotion.smooth(t * 1.55f)
-        gridLayer.alpha = 1f - LibraryMotion.smooth(t * 1.65f)
-        gridLayer.scaleX = 1f + .075f * t
-        gridLayer.scaleY = gridLayer.scaleX
-        for (i in 0 until expandedGridContainer.childCount) {
-            val row = expandedGridContainer.getChildAt(i)
-            val lag = minOf(4, i) * .045f
-            val local = ((t - lag) / (1f - lag)).coerceIn(0f, 1f)
-            row.alpha = LibraryMotion.smooth(local * 1.4f)
-            row.translationY = IosStyleUtils.dpF(context, 15f) * (1f - local)
-        }
-        if (gridLayer.alpha > 0f) invalidateAllLiquidGlass()
-    }
-
     private fun renderSearch(value: Float) {
         val t = value.coerceIn(0f, 1f)
         gridLayer.alpha = 1f - LibraryMotion.smooth(t * 1.7f)
@@ -531,9 +505,9 @@ class AppLibraryOverlayView(
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
-            ((folderMotion.running && !isExpandedOpen && expandedLayer.alpha > .1f) ||
-             (searchMotion.running && !isSearchMode && searchLayer.alpha > .1f) ||
-             (menuMotion.running && !isContextMenuOpen && contextMenuLayer.alpha > .1f))) return true
+            (expandedLayer.running ||
+             (searchMotion.running && !isSearchMode) ||
+             (menuMotion.running && !isContextMenuOpen))) return true
         return super.dispatchTouchEvent(ev)
     }
 
@@ -542,7 +516,7 @@ class AppLibraryOverlayView(
         generation++
         mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
-        folderMotion.cancel()
+        expandedLayer.reset()
         searchMotion.cancel()
         menuMotion.cancel()
     }
@@ -606,13 +580,13 @@ class AppLibraryOverlayView(
         isContextMenuOpen = false
         isExpandedOpen = false
         isSearchMode = false
-        folderMotion.snap(0f)
+        expandedLayer.reset()
+        expandedGridContainer.removeAllViews()
         searchMotion.snap(0f)
         menuMotion.snap(0f)
         contextMenuLayer.removeAllViews()
         menuSurface = null
         contextMenuLayer.visibility = View.GONE
-        expandedLayer.visibility = View.GONE
         searchLayer.visibility = View.GONE
         searchEditText.clearFocus()
         searchEditText.text?.clear()
@@ -716,28 +690,19 @@ class AppLibraryOverlayView(
         }
     }
 
-    private fun openExpandedFolder(pod: AppCategoryPod, anchorPodView: View) {
-        if (isExpandedOpen) return
+    private fun openExpandedFolder(pod: AppCategoryPod, anchorPodView: AppLibraryPodView) {
+        if (!anchorPodView.isAttachedToWindow || isInSubMode() || expandedLayer.running || searchMotion.running) return
         isExpandedOpen = true
         expandedTitleView.text = pod.title
         expandedGridContainer.removeAllViews()
         expandedScrollView.scrollTo(0, 0)
 
-        // Compute exact shared-pivot center of the tapped pod for iOS zoom-out-of-pod animation
-        val myLoc = IntArray(2)
-        val anchorLoc = IntArray(2)
-        getLocationOnScreen(myLoc)
-        anchorPodView.getLocationOnScreen(anchorLoc)
-        expandedPivotX = (anchorLoc[0] - myLoc[0] + anchorPodView.width * 0.5f)
-            .coerceIn(0f, width.toFloat().coerceAtLeast(1f))
-        expandedPivotY = (anchorLoc[1] - myLoc[1] + anchorPodView.height * 0.5f)
-            .coerceIn(0f, height.toFloat().coerceAtLeast(1f))
-
+        val expandedIcons = ArrayList<ImageView>(pod.apps.size)
         val cols = 4
         val screenW = width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val contentW = screenW - IosStyleUtils.dp(context, 44f)
         val cellW = contentW / cols
-        val iconSize = IosStyleUtils.dp(context, 52f).coerceAtMost(cellW - IosStyleUtils.dp(context, 18f))
+        val iconSize = minOf(IosStyleUtils.dp(context, 56f), cellW - IosStyleUtils.dp(context, 12f)).coerceAtLeast(1)
 
         var idx = 0
         while (idx < pod.apps.size) {
@@ -749,9 +714,6 @@ class AppLibraryOverlayView(
                 ).apply {
                     bottomMargin = IosStyleUtils.dp(context, 20f)
                 }
-                // Subtle staggered spring entrance per row
-                alpha = 0f
-                translationY = IosStyleUtils.dpF(context, 18f)
             }
             for (c in 0 until cols) {
                 val cell = LinearLayout(context).apply {
@@ -763,7 +725,8 @@ class AppLibraryOverlayView(
                     val entry = pod.apps[idx]
                     val iconView = ImageView(context).apply {
                         setImageDrawable(entry.icon.constantState?.newDrawable(resources)?.mutate() ?: entry.icon)
-                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        contentDescription = entry.label
                         layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
                         if (config.iosSquircleIcons) {
                             IosStyleUtils.applyIosIconShape(this, 0.235f)
@@ -796,6 +759,7 @@ class AppLibraryOverlayView(
                             rightMargin = IosStyleUtils.dp(context, 2f)
                         }
                     }
+                    expandedIcons.add(iconView)
                     cell.addView(iconView)
                     cell.addView(labelView)
                 }
@@ -805,22 +769,19 @@ class AppLibraryOverlayView(
             expandedGridContainer.addView(row)
         }
 
-        expandedLayer.visibility = View.VISIBLE
-        folderMotion.snap(0f)
-        folderMotion.animate(1f, HeaderSprings.geometry)
+        expandedLayer.open(anchorPodView, expandedIcons)
     }
 
     private fun closeExpandedFolder() {
         if (!isExpandedOpen) return
         isExpandedOpen = false
-        folderMotion.animate(0f, HeaderSprings.returning) {
-            expandedLayer.visibility = View.GONE
+        expandedLayer.close(expandedScrollView.scrollY == 0) {
             expandedGridContainer.removeAllViews()
         }
     }
 
     private fun enterSearchMode(showKeyboard: Boolean) {
-        if (isSearchMode || isExpandedOpen || isContextMenuOpen) return
+        if (isInSubMode() || expandedLayer.running) return
         isSearchMode = true
         if (searchEditText.text.isNullOrEmpty()) rebuildAlphabetList("") else searchEditText.setText("")
         searchLayer.visibility = View.VISIBLE

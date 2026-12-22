@@ -108,7 +108,7 @@ class LauncherAppLibraryController(
         Log.i(TAG, "Attached Liquid Glass Apple App Library to OriginOS DragLayer")
     }
 
-    fun isOpenOrOpening(): Boolean = progress > 0.001f || isDraggingOpen || isDraggingClose
+    fun isOpenOrOpening(): Boolean = progress > 0f || settleSpring.running || isDraggingOpen || isDraggingClose
 
     fun onLauncherResume() {
         config = AppLibraryConfig.read(activity)
@@ -147,9 +147,9 @@ class LauncherAppLibraryController(
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (progress <= 0.01f) return false
+        if (!isOpenOrOpening()) return false
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event.action == KeyEvent.ACTION_UP) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                 handleBackPress()
             }
             return true
@@ -158,7 +158,11 @@ class LauncherAppLibraryController(
     }
 
     fun handleBackPress(): Boolean {
-        if (progress <= 0.01f) return false
+        if (!isOpenOrOpening()) return false
+        // The system can deliver Back before the touch stream's terminal event.
+        ignoreUntilDown = true
+        clearGesture()
+        if (settleSpring.running && settleSpring.target == 0f) return true
         if (overlayView.handleBackPress()) {
             return true
         }
@@ -171,13 +175,16 @@ class LauncherAppLibraryController(
         val screenH = dragLayer.height.takeIf { it > 0 } ?: activity.resources.displayMetrics.heightPixels
 
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            // A fresh stream supersedes even a drag whose CANCEL never arrived.
+            if (isDraggingOpen || isDraggingClose) {
+                animateTo(interruptedTarget ?: if (isDraggingOpen) 0f else 1f, 0f)
+            }
+            clearGesture()
             ignoreUntilDown = false
             dragLayer.removeCallbacks(dismissAfterLaunch)
             if (settleSpring.running) {
-                // Re-grab at the actual frame, never teleport to the nearest endpoint.
+                // Keep the animation and its cleanup callback alive until a real reversal.
                 interruptedTarget = settleSpring.target
-                settleSpring.cancel()
-                dragOrigin = progress
                 downX = ev.rawX
                 downY = ev.rawY
                 resetVelocityTracker(ev)
@@ -200,13 +207,18 @@ class LauncherAppLibraryController(
             canStartClose = false
         }
         if (subModeSwipeConsumed) {
-            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) clearGesture()
+            if (ev.actionMasked == MotionEvent.ACTION_UP && ev.rawX - downX > touchSlop * 3) {
+                overlayView.handleBackPress()
+            }
+            if (ev.actionMasked != MotionEvent.ACTION_MOVE) {
+                clearGesture()
+                ignoreUntilDown = true
+            }
             return true
         }
         val open = !captured && progress > .001f
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                clearGesture()
                 downX = ev.rawX
                 downY = ev.rawY
                 if (open) {
@@ -226,7 +238,11 @@ class LauncherAppLibraryController(
                 val dx = ev.rawX - downX
                 val dy = ev.rawY - downY
                 if (!isDraggingOpen && !isDraggingClose) {
-                    val interrupted = interruptedTarget != null
+                    val pending = interruptedTarget
+                    val interrupted = pending != null
+                    if (pending != null && !LibraryMotion.reverses(pending, dx, dy, touchSlop)) {
+                        return true
+                    }
                     val intended = interrupted || (canStartClose && dx > 0) || (canStartOpen && dx < 0)
                     if (!interrupted && (abs(dy) > touchSlop && abs(dy) > abs(dx) ||
                             abs(dx) > touchSlop && !intended ||
@@ -241,7 +257,6 @@ class LauncherAppLibraryController(
                                 cancelSuperTouch(ev, overlayView::dispatchTouchEvent)
                                 if (overlayView.isInSubMode()) {
                                     subModeSwipeConsumed = true
-                                    overlayView.handleBackPress()
                                     return true
                                 }
                             } else {
@@ -250,6 +265,7 @@ class LauncherAppLibraryController(
                                 overlayView.bringToFront()
                             }
                         }
+                        if (interrupted) settleSpring.cancel()
                         dragStartX = downX + if (dx > 0) touchSlop else -touchSlop
                         dragOrigin = progress
                         isDraggingOpen = !open && !interrupted
@@ -266,9 +282,13 @@ class LauncherAppLibraryController(
                     velocityTracker?.addMovement(ev)
                     val origin = interruptedTarget ?: if (opening) 0f else 1f
                     val dragged = isDraggingOpen || isDraggingClose
+                    if (!dragged) {
+                        clearGesture()
+                        return true
+                    }
                     val cancelled = ev.actionMasked == MotionEvent.ACTION_CANCEL
-                    val velocity = if (!dragged || cancelled) 0f else -computeVelocityX() / screenW
-                    val target = if (!dragged) origin else LibraryMotion.destination(progress, velocity, origin, cancelled)
+                    val velocity = if (cancelled) 0f else -computeVelocityX() / screenW
+                    val target = LibraryMotion.destination(progress, velocity, origin, cancelled)
                     clearGesture()
                     animateTo(target, velocity)
                     return true
@@ -366,8 +386,9 @@ class LauncherAppLibraryController(
     }
 
     private fun animateTo(target: Float, startProgressVelocity: Float) {
-        val velocity = if (settleSpring.running) settleSpring.velocity else startProgressVelocity
         clearGesture()
+        if (settleSpring.running && settleSpring.target == target) return
+        val velocity = if (settleSpring.running) settleSpring.velocity else startProgressVelocity
         settleSpring.release(progress, velocity, target) {
             finishSettle(target, dragLayer.width.coerceAtLeast(1))
         }

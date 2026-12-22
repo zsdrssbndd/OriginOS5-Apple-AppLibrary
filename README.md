@@ -2,9 +2,15 @@
 
 适用于 iQOO 9、OriginOS 5 和 Android 15。模块基于 libxposed API 101，保留系统桌面 `com.bbk.launcher2`。在最后一屏继续向左滑动进入资源库，向右滑动返回。
 
-## v1.5.0 · Glasmio
+## v1.5.1 · 连续返回与文件夹动画
 
-- 手指移动多少，资源库页面就移动多少。桌面和 Dock 以页面位移的 30% 向左退场。松手时结合速度和距离决定打开或收回，回弹途中再次按住可以从当前位置接管。
+- 连续向右滑动时，第二次按下不会打断正在进行的退出动画。反向拖过触摸阈值后才会接管，滑到页面边界就交还触摸。
+- 文件夹从点击的卡片位置线性展开，默认用时 260 毫秒。展开途中返回会从当前进度缩回。向下滚动后关闭时，当前内容整体缩回卡片，避免跳回首行。
+- 自动裁掉图标的透明边距，保留原始比例。展开后使用等大的四列图标，最大边长为 56 dp。
+
+## Glasmio 与资源库交互
+
+- 手指移动多少，资源库页面就移动多少。桌面和 Dock 以页面位移的 30% 向左退场。松手时结合速度和距离决定打开或收回，回弹途中反向拖动可以从当前位置接管。
 - 顶部搜索框、双列分类和图标菜单使用 [Glasmio 的折射与色散着色器](https://github.com/NEORUAA/Glasmio/blob/53cd0dd45f6cd39244bfd060a06a675632c2bcb1/glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/render/optics/NativeGlassRefraction.kt)。按压时高光跟随手指。壁纸不可读取时改用半透明渐变，着色器不可用时保留基础圆角背景。
 - 点分类内的大图标直接打开应用，点右下角小图标组从原卡片位置展开。长按菜单贴近图标，在屏幕下方会改向上展开。
 - 点击顶部胶囊或在网格顶部下拉打开搜索。输入框缩短并显示取消按钮，字母列表复用可见行。支持中文、拼音、首字母及包名。
@@ -12,7 +18,7 @@
 
 ## 安装或更新
 
-1. 安装 [AppleAppLibrary-LSPosed.apk](dist/AppleAppLibrary-LSPosed.apk)。包名为 `com.shibo.applibrary`，版本码为 7。当前文件使用 Android 调试签名，和本仓库 v1.4.1 安装包证书相同。
+1. 安装 [AppleAppLibrary-LSPosed.apk](dist/AppleAppLibrary-LSPosed.apk)。包名为 `com.shibo.applibrary`，版本码为 8。当前文件使用 Android 调试签名，和本仓库 v1.5.0 安装包证书相同。
 2. 先打开模块，点「立即预览苹果 App 资源库」。预览可以测试搜索、分类、菜单和右滑退出，桌面联动需要下一步。
 3. 在支持 API 101 的 LSPosed 中启用模块，勾选系统桌面 `com.bbk.launcher2` 和模块自身，回到模块点「刷新并重启 OriginOS 桌面生效」。使用临时 Root 时无需为此次更新重启整台手机。
 4. 回到最后一页，向左滑动。要停用时，在 LSPosed 中关闭模块并重新启动系统桌面。

@@ -1,11 +1,23 @@
 package com.shibo.applibrary.ui
 
 import io.github.neoruaa.glasmio.scaffold.HeaderSpring
+import kotlin.math.abs
 
 /** Glasmio IosNavigationMotion.kt (Apache-2.0) adapted to normalized View coordinates. */
 internal object LibraryMotion {
     val navigation = HeaderSpring(.30f, 0f)
     const val parallax = .30f
+
+    fun reachedEdge(position: Float, velocity: Float, target: Float): Boolean =
+        (target == 0f && position <= 0f && velocity <= 0f) ||
+            (target == 1f && position >= 1f && velocity >= 0f)
+
+    fun reverses(target: Float, dx: Float, dy: Float, slop: Int): Boolean =
+        abs(dx) > slop && abs(dx) > 1.2f * abs(dy) && (if (target == 0f) dx < 0 else dx > 0)
+
+    fun lerp(from: Float, to: Float, t: Float) = from + (to - from) * t
+
+    fun folderDuration(from: Float, to: Float) = (260 * abs(to - from)).toLong()
 
     fun drag(start: Float, deltaX: Float, width: Int): Float =
         (start - deltaX / width.coerceAtLeast(1)).coerceIn(0f, 1f)

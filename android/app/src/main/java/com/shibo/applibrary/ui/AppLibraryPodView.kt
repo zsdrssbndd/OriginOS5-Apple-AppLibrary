@@ -23,10 +23,11 @@ class AppLibraryPodView(
     private val iosSquircleIcons: Boolean,
     private val onAppClick: (AppEntry, View) -> Unit,
     private val onAppLongClick: (AppEntry, View) -> Unit,
-    private val onExpandPod: (AppCategoryPod, View) -> Unit
+    private val onExpandPod: (AppCategoryPod, AppLibraryPodView) -> Unit
 ) : LinearLayout(context) {
 
     val glassPodBox: LiquidGlassFrameLayout
+    internal val previewIcons = ArrayList<ImageView>(7)
 
     init {
         orientation = VERTICAL
@@ -49,7 +50,7 @@ class AppLibraryPodView(
             setOnClickListener {
                 if (pod.apps.isNotEmpty()) {
                     IosStyleUtils.performTapHaptic(this)
-                    onExpandPod(pod, this)
+                    onExpandPod(pod, this@AppLibraryPodView)
                 }
             }
         }
@@ -76,6 +77,7 @@ class AppLibraryPodView(
                 leftMargin = slots[i][0]
                 topMargin = slots[i][1]
             }
+            previewIcons.add(iconView)
             glassPodBox.addView(iconView, lp)
         }
 
@@ -86,7 +88,7 @@ class AppLibraryPodView(
                 clipToPadding = false
                 setOnClickListener {
                     IosStyleUtils.performTapHaptic(this)
-                    onExpandPod(pod, glassPodBox)
+                    onExpandPod(pod, this@AppLibraryPodView)
                 }
             }
             IosStyleUtils.attachPressBounce(miniContainer, 0.90f)
@@ -103,16 +105,17 @@ class AppLibraryPodView(
             val miniApps = apps.drop(3).take(4)
             for (m in miniApps.indices) {
                 val miniIcon = ImageView(context).apply {
-                    setImageDrawable(miniApps[m].icon)
-                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageDrawable(miniApps[m].icon.constantState?.newDrawable(resources)?.mutate() ?: miniApps[m].icon)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                     if (iosSquircleIcons) {
-                        IosStyleUtils.applyIosIconShape(this, 0.25f)
+                        IosStyleUtils.applyIosIconShape(this, 0.235f)
                     }
                 }
                 val mlp = FrameLayout.LayoutParams(miniSize, miniSize).apply {
                     leftMargin = miniOffsets[m][0]
                     topMargin = miniOffsets[m][1]
                 }
+                previewIcons.add(miniIcon)
                 miniContainer.addView(miniIcon, mlp)
             }
 
@@ -139,7 +142,7 @@ class AppLibraryPodView(
             }
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
-                onExpandPod(pod, glassPodBox)
+                onExpandPod(pod, this@AppLibraryPodView)
             }
         }
         addView(titleView)
@@ -151,8 +154,8 @@ class AppLibraryPodView(
 
     private fun buildAppIconView(entry: AppEntry, isMini: Boolean): ImageView {
         return ImageView(context).apply {
-            setImageDrawable(entry.icon)
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageDrawable(entry.icon.constantState?.newDrawable(resources)?.mutate() ?: entry.icon)
+            scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = entry.label
             if (iosSquircleIcons) {
                 IosStyleUtils.applyIosIconShape(this, 0.235f)

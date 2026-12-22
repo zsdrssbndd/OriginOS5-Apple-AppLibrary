@@ -224,6 +224,7 @@ object AppCategoryEngine {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolveList = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
 
+        val normalizer = IconNormalizer(context.resources)
         val seen = HashSet<String>()
         val result = ArrayList<AppEntry>(resolveList.size)
 
@@ -251,7 +252,7 @@ object AppCategoryEngine {
                     packageName = pkg,
                     activityName = act,
                     label = label,
-                    icon = icon,
+                    icon = runCatching { normalizer.normalize(icon) }.getOrDefault(icon),
                     firstInstallTime = firstInstall,
                     isSystemApp = isSystem,
                     androidCategory = appInfo.category,

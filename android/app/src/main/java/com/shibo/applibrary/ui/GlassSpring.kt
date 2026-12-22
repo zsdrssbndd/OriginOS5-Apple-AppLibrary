@@ -13,6 +13,7 @@ internal class GlassSpring(
     private val render: (Float) -> Unit
 ) : Choreographer.FrameCallback {
     private val track = HeaderTrack(initial)
+    private var pageRelease = false
     private var previous = 0L
     private var end: (() -> Unit)? = null
     var running = false
@@ -23,6 +24,7 @@ internal class GlassSpring(
     fun cancel() {
         if (running) Choreographer.getInstance().removeFrameCallback(this)
         running = false
+        pageRelease = false
         end = null
         previous = 0L
     }
@@ -48,6 +50,12 @@ internal class GlassSpring(
 
     fun release(from: Float, velocity: Float, target: Float, complete: () -> Unit) {
         cancel()
+        if (LibraryMotion.reachedEdge(from, velocity, target)) {
+            snap(target)
+            complete()
+            return
+        }
+        pageRelease = true
         track.snap(from, velocity.coerceIn(-5f, 5f))
         animate(target, LibraryMotion.navigation, complete)
     }
@@ -55,7 +63,8 @@ internal class GlassSpring(
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
         if (!owner.isAttachedToWindow) {
-            cancel()
+            // A temporary detach must not leave a half-hidden page on reattach.
+            finish()
             return
         }
         val scale = ValueAnimator.getDurationScale()
@@ -63,7 +72,11 @@ internal class GlassSpring(
         val dt = ((frameTimeNanos - previous) * 1e-9f / scale).coerceIn(0f, .1f)
         previous = frameTimeNanos
         track.advance(dt)
-        if (track.settled) { finish(); return }
+        // A page is clamped at the edge. Do not intercept input during an invisible overshoot.
+        if (track.settled || (pageRelease && LibraryMotion.reachedEdge(track.value, track.velocity, track.target))) {
+            finish()
+            return
+        }
         render(track.value)
         if (running) Choreographer.getInstance().postFrameCallback(this)
     }

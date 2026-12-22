@@ -20,16 +20,19 @@
 
 ```powershell
 $src = "android/app/src/main/java"
-kotlinc "$src/io/github/neoruaa/glasmio/scaffold/HeaderMotion.kt" "$src/com/shibo/applibrary/ui/LibraryMotion.kt" tools/MotionChecks.kt -include-runtime -d "$env:TEMP/MotionChecks.jar"
+kotlinc "$src/io/github/neoruaa/glasmio/scaffold/HeaderMotion.kt" "$src/com/shibo/applibrary/ui/LibraryMotion.kt" "$src/com/shibo/applibrary/model/IconBounds.kt" tools/MotionChecks.kt -include-runtime -d "$env:TEMP/MotionChecks.jar"
 java -jar "$env:TEMP/MotionChecks.jar"
 ```
 
-覆盖半屏拖动、速度反转、取消回到原页、接管无跳变，以及四种帧率下的弹簧收敛。帧率为模拟的时间步长，不能据此判断真机流畅度。
+覆盖半屏拖动、速度反转、取消回到原页、重复右滑的接管判断、边界收尾、线性插值、图标透明边界，以及四种帧率下的弹簧收敛。帧率为模拟的时间步长，不能据此判断真机流畅度。
 
 本次调试构建的 Windows 环境中，AAPT2 在直接链接压缩资源时异常退出。因此沿用相同提交的已编译资源和 R 类，重新链接版本清单，用 Gradle 完成 Kotlin 编译、DEX 合并、打包与签名。源码按正常 Gradle 流程配置，无须在其他电脑复制本机缓存。
 
 ## iQOO 9 真机待测
 
+- [ ] 从文件夹连续右滑两次，先回资源库再回桌面。重复测试系统边缘返回、快速滑到屏幕边缘、第二次按住不松手，确认桌面和 Dock 可立即点击。
+- [ ] 从资源库连续右滑两次，确认桌面图标可点击，随后左滑可重新进入。切换到搜索、长按菜单后重试。
+- [ ] 比较透明边距不同的图标，确认展开后同尺寸且未拉伸。分别从左右列及滚动后露出的卡片展开，确认预览图标移动连续，缩回位置正确。
 - [ ] 普通桌面翻页、长按整理和上下滑动不触发资源库。末页左滑，轻拖撤销，快滑打开，回弹中再次按住并反向拖动。
 - [ ] 从已打开页面右滑，取消后回到资源库。用系统返回和 Home 退出后，桌面图标、Dock 及原有模糊正确恢复。
 - [ ] 分别切换亮色、暗色和动态壁纸，观察圆角、图标清晰度及拖动中的边缘折射。若壁纸读取受限，确认仍可正常使用。

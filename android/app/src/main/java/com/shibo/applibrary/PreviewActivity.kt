@@ -96,6 +96,7 @@ class PreviewActivity : AppCompatActivity() {
         val width = overlayView.width.coerceAtLeast(1)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (drag) settle(1f)
                 downX = ev.rawX
                 downY = ev.rawY
                 drag = false
