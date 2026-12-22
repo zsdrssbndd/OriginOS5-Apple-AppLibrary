@@ -29,3 +29,11 @@ cd android
 生成文件位于 `android/app/build/outputs/apk/debug/app-debug.apk`。自行编译会使用本机签名。覆盖安装需要签名与已安装版本一致。
 
 [移植说明与测试清单](docs/Glasmio.md)记录了源码版本、验证范围及真机检查步骤。
+
+## 贡献者
+
+| 贡献者 | 参与内容 |
+| --- | --- |
+| [@zsdrssbndd](https://github.com/zsdrssbndd) | 项目作者与维护者 |
+| ChatGPT（OpenAI Codex） | 协助移植 Glasmio 液态玻璃效果、优化手势与转场动画，并编写动画测试 |
+| Google Antigravity | AI 辅助开发 |
