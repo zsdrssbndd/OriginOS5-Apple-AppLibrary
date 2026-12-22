@@ -16,7 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.animation.DecelerateInterpolator
+import io.github.neoruaa.glasmio.scaffold.HeaderSprings
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -24,9 +24,10 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.ListView
+import android.widget.BaseAdapter
+import android.view.ViewGroup
 import android.widget.TextView
-import androidx.dynamicanimation.animation.DynamicAnimation
-import androidx.dynamicanimation.animation.SpringAnimation
 import com.shibo.applibrary.config.AppLibraryConfig
 import com.shibo.applibrary.model.AppCategoryEngine
 import com.shibo.applibrary.model.AppCategoryPod
@@ -42,6 +43,13 @@ class AppLibraryOverlayView(
     private val onAppLaunched: (() -> Unit)? = null
 ) : FrameLayout(context) {
 
+    private val folderMotion = GlassSpring(this, 0f, ::renderFolder)
+    private val searchMotion = GlassSpring(this, 0f, ::renderSearch)
+    private val menuMotion = GlassSpring(this, 0f, ::renderMenu)
+    private var disposed = false
+    private var generation = 0
+    private var gridWidth = 0
+    private var menuSurface: LiquidGlassFrameLayout? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -74,9 +82,11 @@ class AppLibraryOverlayView(
     private val activeSearchGlass: LiquidGlassFrameLayout
     private val searchEditText: EditText
     private val clearSearchBtn: ImageView
-    private val alphaScrollView: ScrollView
-    private val alphaListContainer: LinearLayout
-    private val sectionHeaderViews = LinkedHashMap<Char, View>()
+    private val cancelSearch: LiquidGlassFrameLayout
+    private val alphabetIndex: IosAlphabetIndexView
+    private val alphaScrollView: ListView
+    private val searchResults = SearchResults()
+    private val sectionPositions = LinkedHashMap<Char, Int>()
     private var isSearchMode = false
 
     // Layer 4: Haptic Touch context menu
@@ -124,10 +134,10 @@ class AppLibraryOverlayView(
         searchCapsuleGlass = LiquidGlassFrameLayout(
             context = context,
             cornerRadiusDp = 24f,
-            refractionHeightDp = 16f,
-            refractionAmountDp = 28f,
-            chromaticAberration = 0.58f,
-            tintAlpha = 0.16f
+            refractionHeightDp = 12f,
+            refractionAmountDp = 17f,
+            chromaticAberration = .16f,
+            tintAlpha = 0.21f
         ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -137,7 +147,7 @@ class AppLibraryOverlayView(
                 rightMargin = IosStyleUtils.dp(context, 18f)
                 bottomMargin = IosStyleUtils.dp(context, 14f)
             }
-            IosStyleUtils.attachPressBounce(this, 0.96f)
+            IosStyleUtils.attachPressBounce(this, 0.978f)
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
                 enterSearchMode(showKeyboard = true)
@@ -161,7 +171,7 @@ class AppLibraryOverlayView(
         val capsuleHint = TextView(context).apply {
             text = "App 资源库"
             setTextColor(Color.argb(230, 255, 255, 255))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             setShadowLayer(4f, 0f, 1f, Color.argb(80, 0, 0, 0))
         }
@@ -273,6 +283,7 @@ class AppLibraryOverlayView(
 
         // 3. Search + A-Z Alphabetical List Layer
         searchLayer = FrameLayout(context).apply {
+            isClickable = true
             visibility = View.GONE
             alpha = 0f
             setBackgroundColor(Color.argb(84, 10, 12, 20))
@@ -338,7 +349,7 @@ class AppLibraryOverlayView(
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     val q = s?.toString().orEmpty()
                     clearSearchBtn.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
-                    rebuildAlphabetList(q)
+                    if (isSearchMode) rebuildAlphabetList(q)
                 }
                 override fun afterTextChanged(s: Editable?) = Unit
             })
@@ -362,21 +373,25 @@ class AppLibraryOverlayView(
         activeCapsuleRow.addView(clearSearchBtn)
         activeSearchGlass.addView(activeCapsuleRow)
 
-        val cancelBtn = TextView(context).apply {
-            text = "取消"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(IosStyleUtils.dp(context, 12f), 0, IosStyleUtils.dp(context, 2f), 0)
-            gravity = Gravity.CENTER
+        cancelSearch = LiquidGlassFrameLayout(context, 24f, 10f, 14f, .13f, .2f).apply {
+            layoutParams = LinearLayout.LayoutParams(IosStyleUtils.dp(context, 48f), LayoutParams.MATCH_PARENT).apply {
+                leftMargin = IosStyleUtils.dp(context, 8f)
+            }
+            contentDescription = "取消搜索"
+            addView(TextView(context).apply {
+                text = "×"
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                includeFontPadding = false
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 27f)
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
                 exitSearchMode()
             }
         }
-
         searchTopRow.addView(activeSearchGlass)
-        searchTopRow.addView(cancelBtn)
+        searchTopRow.addView(cancelSearch)
         searchRoot.addView(searchTopRow)
 
         // List + right-side A-Z index bar container
@@ -384,31 +399,37 @@ class AppLibraryOverlayView(
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
 
-        alphaListContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(
-                IosStyleUtils.dp(context, 20f),
-                IosStyleUtils.dp(context, 4f),
-                IosStyleUtils.dp(context, 32f),
-                navBarHeightPx + IosStyleUtils.dp(context, 40f)
-            )
-        }
-
-        alphaScrollView = ScrollView(context).apply {
+        alphaScrollView = ListView(context).apply {
             isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_ALWAYS
-            addView(
-                alphaListContainer,
-                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-            )
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            divider = null
+            clipToPadding = false
+            setPadding(IosStyleUtils.dp(context, 21f), IosStyleUtils.dp(context, 4f),
+                IosStyleUtils.dp(context, 32f), navBarHeightPx + IosStyleUtils.dp(context, 40f))
+            adapter = searchResults
+            setSelector(android.graphics.drawable.ColorDrawable(Color.argb(32, 255, 255, 255)))
+            setOnItemClickListener { _, _, position, _ ->
+                searchResults.getItem(position)?.let { entry ->
+                    IosStyleUtils.performTapHaptic(this)
+                    hideKeyboard()
+                    launchApp(entry)
+                }
+            }
+            setOnItemLongClickListener { _, view, position, _ ->
+                val entry = searchResults.getItem(position) ?: return@setOnItemLongClickListener false
+                IosStyleUtils.performLongPressHaptic(view)
+                hideKeyboard()
+                showContextMenu(entry, (view as SearchRow).icon)
+                true
+            }
         }
         listFrame.addView(alphaScrollView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        val indexBar = IosAlphabetIndexView(context) { letter ->
+        alphabetIndex = IosAlphabetIndexView(context) { letter ->
             scrollToAlphabetSection(letter)
         }
         listFrame.addView(
-            indexBar,
+            alphabetIndex,
             LayoutParams(IosStyleUtils.dp(context, 24f), LayoutParams.MATCH_PARENT).apply {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 topMargin = IosStyleUtils.dp(context, 14f)
@@ -439,81 +460,108 @@ class AppLibraryOverlayView(
         }
     }
 
-    /**
-     * Authentic iPadOS 27 / iOS 27 bottom-Dock ribbon cascade animation:
-     * Each Liquid Glass pod blooms upward in a staggered curved trail from the bottom Dock (Hotseat)
-     * and swoops right back down into the bottom Dock when closing.
-     */
-    fun updateDockCascadeProgress(progress: Float, dockOriginX: Float, dockOriginY: Float) {
+    /** Content follows the finger. Only the wallpaper veil uses eased opacity. */
+    fun updatePageProgress(progress: Float, screenWidth: Int) {
         val p = progress.coerceIn(0f, 1f)
-        gridLayer.scaleX = 1f
-        gridLayer.scaleY = 1f
-        // Disable clipping during Dock fountain cascade so pods swoop all the way into the bottom Dock;
-        // re-enable when settled open so scrolling never overlaps the top search capsule!
-        val settledOpen = p >= 0.995f
-        podScrollView.clipChildren = settledOpen
-        podScrollView.clipToPadding = settledOpen
-        gridLayer.clipChildren = settledOpen
-
-        // Background scrim fades in smoothly with progress
-        scrimView.alpha = p
-
-        // Top search capsule fades & glides in cleanly as pods arrive
-        val searchT = ((p - 0.18f) / 0.82f).coerceIn(0f, 1f)
-        searchCapsuleGlass.alpha = searchT
-        searchCapsuleGlass.translationY = -IosStyleUtils.dpF(context, 22f) * (1f - searchT)
-        searchCapsuleGlass.scaleX = 0.88f + 0.12f * searchT
-        searchCapsuleGlass.scaleY = 0.88f + 0.12f * searchT
-
-        val scrollY = podScrollView.scrollY
-        val arcPx = IosStyleUtils.dpF(context, 34f)
-        val gridTopOffset = podScrollView.top.toFloat()
-
-        for (index in podViews.indices) {
-            val pv = podViews[index]
-            if (p >= 0.998f) {
-                pv.translationX = 0f
-                pv.translationY = 0f
-                pv.scaleX = 1f
-                pv.scaleY = 1f
-                pv.alpha = 1f
-                continue
-            }
-
-            // Stagger first 8 visible pods into a diagonal fountain ribbon trail
-            val stagger = (index.coerceAtMost(7) * 0.042f)
-            val localT = ((p - stagger) / (1f - stagger)).coerceIn(0f, 1f)
-            val inv = 1f - localT
-
-            // Compute resting center of this pod on screen
-            val rowView = pv.parent as? View
-            val restCenterX = pv.left + pv.width * 0.5f + (rowView?.left ?: 0)
-            val restCenterY = gridTopOffset + (rowView?.top ?: 0) + pv.top + pv.height * 0.5f - scrollY
-
-            val dx = dockOriginX - restCenterX
-            val dy = dockOriginY - restCenterY
-            val curveX = kotlin.math.sin(localT * Math.PI).toFloat() * arcPx * (if (index % 2 == 0) -0.6f else 0.9f)
-
-            pv.translationX = dx * inv + curveX * inv
-            pv.translationY = dy * inv
-            val podScale = 0.14f + 0.86f * localT
-            pv.scaleX = podScale
-            pv.scaleY = podScale
-            pv.alpha = (localT * 1.9f).coerceIn(0f, 1f)
-        }
-
+        val x = (1f - p) * screenWidth
+        scrimView.alpha = LibraryMotion.smooth(p)
+        gridLayer.translationX = x
+        expandedLayer.translationX = x
+        searchLayer.translationX = x
+        contextMenuLayer.translationX = x
         invalidateAllLiquidGlass()
+    }
+
+    private fun renderFolder(value: Float) {
+        val t = value.coerceIn(0f, 1f)
+        val scale = .42f + .58f * value
+        expandedLayer.pivotX = expandedPivotX
+        expandedLayer.pivotY = expandedPivotY
+        expandedLayer.scaleX = scale
+        expandedLayer.scaleY = scale
+        expandedLayer.alpha = LibraryMotion.smooth(t * 1.55f)
+        gridLayer.alpha = 1f - LibraryMotion.smooth(t * 1.65f)
+        gridLayer.scaleX = 1f + .075f * t
+        gridLayer.scaleY = gridLayer.scaleX
+        for (i in 0 until expandedGridContainer.childCount) {
+            val row = expandedGridContainer.getChildAt(i)
+            val lag = minOf(4, i) * .045f
+            val local = ((t - lag) / (1f - lag)).coerceIn(0f, 1f)
+            row.alpha = LibraryMotion.smooth(local * 1.4f)
+            row.translationY = IosStyleUtils.dpF(context, 15f) * (1f - local)
+        }
+        if (gridLayer.alpha > 0f) invalidateAllLiquidGlass()
+    }
+
+    private fun renderSearch(value: Float) {
+        val t = value.coerceIn(0f, 1f)
+        gridLayer.alpha = 1f - LibraryMotion.smooth(t * 1.7f)
+        podScrollView.translationY = IosStyleUtils.dpF(context, 14f) * t
+        searchLayer.alpha = LibraryMotion.smooth(t * 1.7f)
+        val span = activeSearchGlass.width.takeIf { it > 0 } ?: (width - IosStyleUtils.dp(context, 90f)).coerceAtLeast(1)
+        val extra = IosStyleUtils.dpF(context, 54f) * (1f - value)
+        activeSearchGlass.pivotX = 0f
+        activeSearchGlass.scaleX = (1f + extra / span).coerceIn(.9f, 1.4f)
+        // Keep type undistorted while the capsule makes room for the cancel control.
+        activeSearchGlass.getChildAt(0)?.apply {
+            pivotX = 0f
+            scaleX = 1f / activeSearchGlass.scaleX
+            translationX = (span * .28f) * (1f - t)
+        }
+        cancelSearch.alpha = LibraryMotion.smooth((t - .18f) / .82f)
+        cancelSearch.scaleX = .55f + .45f * value
+        cancelSearch.scaleY = cancelSearch.scaleX
+        alphaScrollView.alpha = LibraryMotion.smooth((t - .15f) / .85f)
+        alphabetIndex.alpha = alphaScrollView.alpha
+        alphaScrollView.translationY = IosStyleUtils.dpF(context, 26f) * (1f - value)
+        activeSearchGlass.invalidate()
+        cancelSearch.invalidate()
+    }
+
+    private fun renderMenu(value: Float) {
+        val t = value.coerceIn(0f, 1f)
+        contextMenuLayer.alpha = LibraryMotion.smooth(t * 1.52f)
+        menuSurface?.apply {
+            scaleX = .57f + .43f * value
+            scaleY = .48f + .52f * value
+            getChildAt(0)?.alpha = LibraryMotion.smooth((t - .12f) / .75f)
+            invalidate()
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
+            ((folderMotion.running && !isExpandedOpen && expandedLayer.alpha > .1f) ||
+             (searchMotion.running && !isSearchMode && searchLayer.alpha > .1f) ||
+             (menuMotion.running && !isContextMenuOpen && contextMenuLayer.alpha > .1f))) return true
+        return super.dispatchTouchEvent(ev)
+    }
+
+    fun dispose() {
+        disposed = true
+        generation++
+        mainHandler.removeCallbacksAndMessages(null)
+        executor.shutdownNow()
+        folderMotion.cancel()
+        searchMotion.cancel()
+        menuMotion.cancel()
     }
 
     fun invalidateAllLiquidGlass() {
         searchCapsuleGlass.invalidate()
-        if (isSearchMode) activeSearchGlass.invalidate()
+        if (isSearchMode) { activeSearchGlass.invalidate(); cancelSearch.invalidate() }
+        menuSurface?.invalidate()
         for (pv in podViews) {
-            pv.invalidateGlass()
+            val row = pv.parent as? View ?: continue
+            if (row.bottom >= podScrollView.scrollY && row.top <= podScrollView.scrollY + podScrollView.height) {
+                pv.invalidateGlass()
+            }
         }
     }
 
     fun reloadAppsAsync() {
+        if (disposed) return
+        val request = ++generation
         executor.execute {
             // Warm up Liquid Glass blurred wallpaper cache on background thread
             LiquidGlassBackdropCache.getWallpaperBitmap(context)
@@ -523,8 +571,10 @@ class AppLibraryOverlayView(
             val builtPods = AppCategoryEngine.buildCategoryPods(loaded)
             android.util.Log.i("AppleAppLibrary", "Loaded ${loaded.size} apps into ${builtPods.size} pods")
             mainHandler.post {
+                if (disposed || generation != request) return@post
                 allApps = loaded
                 pods = builtPods
+                invalidateAllLiquidGlass()
                 rebuildPodGrid()
                 if (isSearchMode) {
                     rebuildAlphabetList(searchEditText.text?.toString().orEmpty())
@@ -552,23 +602,20 @@ class AppLibraryOverlayView(
     }
 
     fun resetToGridImmediate() {
-        hideKeyboard()
-        if (isContextMenuOpen) {
-            contextMenuLayer.removeAllViews()
-            contextMenuLayer.visibility = View.GONE
-            isContextMenuOpen = false
-        }
-        if (isExpandedOpen) {
-            expandedLayer.visibility = View.GONE
-            expandedLayer.alpha = 0f
-            isExpandedOpen = false
-        }
-        if (isSearchMode) {
-            searchEditText.setText("")
-            searchLayer.visibility = View.GONE
-            searchLayer.alpha = 0f
-            isSearchMode = false
-        }
+        if (isSearchMode) hideKeyboard()
+        isContextMenuOpen = false
+        isExpandedOpen = false
+        isSearchMode = false
+        folderMotion.snap(0f)
+        searchMotion.snap(0f)
+        menuMotion.snap(0f)
+        contextMenuLayer.removeAllViews()
+        menuSurface = null
+        contextMenuLayer.visibility = View.GONE
+        expandedLayer.visibility = View.GONE
+        searchLayer.visibility = View.GONE
+        searchEditText.clearFocus()
+        searchEditText.text?.clear()
         gridLayer.visibility = View.VISIBLE
         gridLayer.alpha = 1f
         gridLayer.scaleX = 1f
@@ -598,15 +645,23 @@ class AppLibraryOverlayView(
         }
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && w != gridWidth && pods.isNotEmpty()) {
+            post { if (!disposed && width != gridWidth) rebuildPodGrid() }
+        }
+    }
+
     private fun rebuildPodGrid() {
         podGridContainer.removeAllViews()
         podViews.clear()
-
-        val screenW = resources.displayMetrics.widthPixels
-        val sidePad = IosStyleUtils.dp(context, 18f)
-        val colGap = IosStyleUtils.dp(context, 18f)
-        val rowGap = IosStyleUtils.dp(context, 22f)
-        val podSize = ((screenW - sidePad * 2 - colGap) / 2f).toInt().coerceAtLeast(IosStyleUtils.dp(context, 120f))
+        gridWidth = width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val sidePad = minOf((gridWidth * .066f).toInt(), IosStyleUtils.dp(context, 29f))
+        val colGap = minOf((gridWidth * .046f).toInt(), IosStyleUtils.dp(context, 20f))
+        val rowGap = IosStyleUtils.dp(context, 16f)
+        val podSize = ((gridWidth - sidePad * 2 - colGap) / 2).coerceAtLeast(1)
+        podGridContainer.setPadding(sidePad, IosStyleUtils.dp(context, 5f), sidePad,
+            navBarHeightPx + IosStyleUtils.dp(context, 36f))
 
         var i = 0
         while (i < pods.size) {
@@ -679,13 +734,12 @@ class AppLibraryOverlayView(
             .coerceIn(0f, height.toFloat().coerceAtLeast(1f))
 
         val cols = 4
-        val screenW = resources.displayMetrics.widthPixels
+        val screenW = width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val contentW = screenW - IosStyleUtils.dp(context, 44f)
         val cellW = contentW / cols
         val iconSize = IosStyleUtils.dp(context, 52f).coerceAtMost(cellW - IosStyleUtils.dp(context, 18f))
 
         var idx = 0
-        var rowIndex = 0
         while (idx < pod.apps.size) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -708,7 +762,7 @@ class AppLibraryOverlayView(
                 if (idx < pod.apps.size) {
                     val entry = pod.apps[idx]
                     val iconView = ImageView(context).apply {
-                        setImageDrawable(entry.icon)
+                        setImageDrawable(entry.icon.constantState?.newDrawable(resources)?.mutate() ?: entry.icon)
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
                         if (config.iosSquircleIcons) {
@@ -749,107 +803,37 @@ class AppLibraryOverlayView(
                 idx++
             }
             expandedGridContainer.addView(row)
-            val delay = (rowIndex * 26L).coerceAtMost(140L)
-            row.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(delay)
-                .setDuration(240)
-                .setInterpolator(DecelerateInterpolator(2.2f))
-                .start()
-            rowIndex++
         }
 
-        // Shared-pivot iOS Spring Zoom from the tapped pod
         expandedLayer.visibility = View.VISIBLE
-        expandedLayer.pivotX = expandedPivotX
-        expandedLayer.pivotY = expandedPivotY
-        expandedLayer.scaleX = 0.45f
-        expandedLayer.scaleY = 0.45f
-        expandedLayer.alpha = 0f
-
-        gridLayer.animate().cancel()
-        gridLayer.animate()
-            .alpha(0f)
-            .scaleX(0.90f)
-            .scaleY(0.90f)
-            .setDuration(220)
-            .setInterpolator(DecelerateInterpolator(2f))
-            .start()
-
-        expandedLayer.animate().cancel()
-        expandedLayer.animate()
-            .alpha(1f)
-            .setDuration(200)
-            .start()
-        IosStyleUtils.springScale(expandedLayer, 1f, damping = 0.80f, stiffness = 430f)
+        folderMotion.snap(0f)
+        folderMotion.animate(1f, HeaderSprings.geometry)
     }
 
     private fun closeExpandedFolder() {
         if (!isExpandedOpen) return
         isExpandedOpen = false
-
-        expandedLayer.pivotX = expandedPivotX
-        expandedLayer.pivotY = expandedPivotY
-        expandedLayer.animate().cancel()
-        expandedLayer.animate()
-            .alpha(0f)
-            .scaleX(0.50f)
-            .scaleY(0.50f)
-            .setDuration(210)
-            .setInterpolator(DecelerateInterpolator(2.2f))
-            .withEndAction {
-                expandedLayer.visibility = View.GONE
-                expandedLayer.scaleX = 1f
-                expandedLayer.scaleY = 1f
-            }
-            .start()
-
-        gridLayer.animate().cancel()
-        gridLayer.animate()
-            .alpha(1f)
-            .setDuration(210)
-            .start()
-        IosStyleUtils.springScale(gridLayer, 1f, damping = 0.82f, stiffness = 440f)
+        folderMotion.animate(0f, HeaderSprings.returning) {
+            expandedLayer.visibility = View.GONE
+            expandedGridContainer.removeAllViews()
+        }
     }
 
     private fun enterSearchMode(showKeyboard: Boolean) {
-        if (isSearchMode) return
+        if (isSearchMode || isExpandedOpen || isContextMenuOpen) return
         isSearchMode = true
-        searchEditText.setText("")
-        rebuildAlphabetList("")
-        alphaScrollView.scrollTo(0, 0)
-
+        if (searchEditText.text.isNullOrEmpty()) rebuildAlphabetList("") else searchEditText.setText("")
         searchLayer.visibility = View.VISIBLE
-        searchLayer.alpha = 0f
-        searchLayer.translationY = IosStyleUtils.dpF(context, 28f)
-
-        gridLayer.animate().cancel()
-        gridLayer.animate()
-            .alpha(0f)
-            .scaleX(0.95f)
-            .scaleY(0.95f)
-            .setDuration(190)
-            .start()
-
-        searchLayer.animate().cancel()
-        searchLayer.animate()
-            .alpha(1f)
-            .setDuration(200)
-            .withEndAction {
-                activeSearchGlass.invalidate()
-                if (showKeyboard) {
-                    searchEditText.requestFocus()
+        searchMotion.snap(0f)
+        searchMotion.animate(1f, HeaderSprings.geometry)
+        if (showKeyboard) {
+            searchEditText.requestFocus()
+            searchEditText.post {
+                if (isSearchMode && !disposed && isAttachedToWindow) {
                     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.showSoftInput(searchEditText, InputMethodManager.SHOW_IMPLICIT)
                 }
             }
-            .start()
-
-        SpringAnimation(searchLayer, DynamicAnimation.TRANSLATION_Y, 0f).apply {
-            spring.dampingRatio = 0.82f
-            spring.stiffness = 440f
-            start()
         }
     }
 
@@ -858,126 +842,98 @@ class AppLibraryOverlayView(
         isSearchMode = false
         hideKeyboard()
         searchEditText.clearFocus()
+        searchMotion.animate(0f, HeaderSprings.geometry) {
+            searchLayer.visibility = View.GONE
+            searchEditText.text?.clear()
+        }
+    }
 
-        searchLayer.animate().cancel()
-        searchLayer.animate()
-            .alpha(0f)
-            .translationY(IosStyleUtils.dpF(context, 22f))
-            .setDuration(190)
-            .setInterpolator(DecelerateInterpolator(2f))
-            .withEndAction {
-                searchLayer.visibility = View.GONE
-                searchEditText.setText("")
+    // Only build visible rows. Filtering never recreates the entire launcher icon hierarchy.
+    private inner class SearchRow : LinearLayout(this@AppLibraryOverlayView.context) {
+        val header = TextView(context)
+        val icon = ImageView(context)
+        val name = TextView(context)
+
+        init {
+            orientation = VERTICAL
+            val inset = IosStyleUtils.dp(context, 56f)
+            header.apply {
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER_VERTICAL
             }
-            .start()
+            addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, IosStyleUtils.dp(context, 40f)))
+            val line = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val side = IosStyleUtils.dp(context, 42f)
+            icon.scaleType = ImageView.ScaleType.CENTER_CROP
+            line.addView(icon, LinearLayout.LayoutParams(side, side).apply { rightMargin = inset - side })
+            name.apply {
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                gravity = Gravity.CENTER_VERTICAL
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            line.addView(name, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            addView(line, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, IosStyleUtils.dp(context, 58f)))
+            addView(View(context).apply { setBackgroundColor(0x36FFFFFF) },
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 1).apply { leftMargin = inset })
+        }
 
-        gridLayer.animate().cancel()
-        gridLayer.animate()
-            .alpha(1f)
-            .setDuration(200)
-            .start()
-        IosStyleUtils.springScale(gridLayer, 1f, damping = 0.82f, stiffness = 440f)
+        fun bind(entry: AppEntry, showHeader: Boolean) {
+            header.text = entry.sectionLetter.toString()
+            header.visibility = if (showHeader) View.VISIBLE else View.GONE
+            name.text = entry.label
+            icon.setImageDrawable(entry.icon.constantState?.newDrawable(resources)?.mutate() ?: entry.icon)
+            if (config.iosSquircleIcons && !icon.clipToOutline) IosStyleUtils.applyIosIconShape(icon, .235f)
+            else if (!config.iosSquircleIcons) icon.clipToOutline = false
+        }
+    }
+
+    private inner class SearchResults : BaseAdapter() {
+        var entries: List<AppEntry> = emptyList()
+        override fun getCount() = entries.size.coerceAtLeast(1)
+        override fun getItem(position: Int) = entries.getOrNull(position)
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(position: Int) = if (entries.isEmpty()) 1 else 0
+        override fun areAllItemsEnabled() = false
+        override fun isEnabled(position: Int) = entries.isNotEmpty()
+        override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
+            val entry = getItem(position) ?: return (recycled as? TextView ?: TextView(context).apply {
+                text = "无匹配结果"
+                setTextColor(0xCCFFFFFF.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                gravity = Gravity.CENTER
+                setPadding(0, IosStyleUtils.dp(context, 60f), 0, 0)
+            })
+            return (recycled as? SearchRow ?: SearchRow()).apply {
+                bind(entry, sectionPositions[entry.sectionLetter] == position)
+            }
+        }
     }
 
     private fun rebuildAlphabetList(query: String) {
-        alphaListContainer.removeAllViews()
-        sectionHeaderViews.clear()
-
-        val filtered = if (query.isBlank()) allApps else allApps.filter { it.matchesQuery(query) }
-        if (filtered.isEmpty()) {
-            val emptyTv = TextView(context).apply {
-                text = "无匹配结果"
-                setTextColor(Color.argb(175, 255, 255, 255))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                gravity = Gravity.CENTER
-                setPadding(0, IosStyleUtils.dp(context, 60f), 0, 0)
-            }
-            alphaListContainer.addView(emptyTv)
-            return
+        sectionPositions.clear()
+        val indexed = query.isBlank()
+        alphabetIndex.visibility = if (indexed) VISIBLE else GONE
+        searchResults.entries = if (indexed) allApps else allApps.filter { it.matchesQuery(query) }
+        if (indexed) allApps.forEachIndexed { i, entry ->
+            sectionPositions.putIfAbsent(entry.sectionLetter, i)
         }
-
-        val showHeaders = query.isBlank()
-        var currentLetter: Char? = null
-
-        for (entry in filtered) {
-            if (showHeaders && entry.sectionLetter != currentLetter) {
-                currentLetter = entry.sectionLetter
-                val header = TextView(context).apply {
-                    text = currentLetter.toString()
-                    setTextColor(Color.argb(185, 255, 255, 255))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    setPadding(
-                        IosStyleUtils.dp(context, 4f),
-                        IosStyleUtils.dp(context, 14f),
-                        0,
-                        IosStyleUtils.dp(context, 6f)
-                    )
-                }
-                sectionHeaderViews[currentLetter] = header
-                alphaListContainer.addView(header)
-            }
-
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, IosStyleUtils.dp(context, 8f), 0, IosStyleUtils.dp(context, 8f))
-                setOnClickListener {
-                    IosStyleUtils.performTapHaptic(this)
-                    hideKeyboard()
-                    launchApp(entry)
-                }
-                setOnLongClickListener {
-                    IosStyleUtils.performLongPressHaptic(this)
-                    hideKeyboard()
-                    showContextMenu(entry, this)
-                    true
-                }
-            }
-
-            val iconSize = IosStyleUtils.dp(context, 38f)
-            val icon = ImageView(context).apply {
-                setImageDrawable(entry.icon)
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
-                    rightMargin = IosStyleUtils.dp(context, 14f)
-                }
-                if (config.iosSquircleIcons) {
-                    IosStyleUtils.applyIosIconShape(this, 0.235f)
-                }
-            }
-
-            val label = TextView(context).apply {
-                text = entry.label
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            row.addView(icon)
-            row.addView(label)
-            alphaListContainer.addView(row)
-
-            val divider = View(context).apply {
-                setBackgroundColor(Color.argb(38, 255, 255, 255))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    IosStyleUtils.dp(context, 0.5f).coerceAtLeast(1)
-                ).apply {
-                    leftMargin = iconSize + IosStyleUtils.dp(context, 14f)
-                }
-            }
-            alphaListContainer.addView(divider)
-        }
+        searchResults.notifyDataSetChanged()
+        alphaScrollView.setSelection(0)
     }
 
     private fun scrollToAlphabetSection(letter: Char) {
-        val target = sectionHeaderViews[letter]
-            ?: sectionHeaderViews.entries.firstOrNull { it.key >= letter }?.value
+        val index = sectionPositions[letter]
+            ?: sectionPositions.entries.firstOrNull { it.key >= letter }?.value
             ?: return
-        alphaScrollView.scrollTo(0, target.top)
+        alphaScrollView.setSelection(index)
     }
 
     private fun showContextMenu(entry: AppEntry, anchor: View) {
@@ -987,9 +943,9 @@ class AppLibraryOverlayView(
 
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = IosStyleUtils.createContextMenuDrawable(context)
+            setBackgroundColor(Color.argb(90, 10, 15, 23))
             setPadding(0, IosStyleUtils.dp(context, 8f), 0, IosStyleUtils.dp(context, 8f))
-            elevation = IosStyleUtils.dpF(context, 16f)
+            isClickable = true
         }
 
         val header = LinearLayout(context).apply {
@@ -1003,7 +959,7 @@ class AppLibraryOverlayView(
             )
         }
         val hdrIcon = ImageView(context).apply {
-            setImageDrawable(entry.icon)
+            setImageDrawable(entry.icon.constantState?.newDrawable(resources)?.mutate() ?: entry.icon)
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = LinearLayout.LayoutParams(
                 IosStyleUtils.dp(context, 30f),
@@ -1041,17 +997,35 @@ class AppLibraryOverlayView(
             reloadAppsAsync()
         }
 
-        val cardW = IosStyleUtils.dp(context, 236f)
-        val lp = LayoutParams(cardW, LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.CENTER
+        val margin = IosStyleUtils.dp(context, 14f)
+        val cardW = minOf(IosStyleUtils.dp(context, 250f), width - margin * 2).coerceAtLeast(1)
+        val me = IntArray(2)
+        val origin = IntArray(2)
+        getLocationOnScreen(me)
+        anchor.getLocationOnScreen(origin)
+        val cx = origin[0] - me[0] + anchor.width / 2
+        val top = origin[1] - me[1]
+        val bottom = top + anchor.height
+        val surface = LiquidGlassFrameLayout(context, 25f, 16f, 19f, .18f, .16f).apply {
+            addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            IosStyleUtils.applyIosIconShape(this, .11f)
         }
-        contextMenuLayer.addView(card, lp)
-
-        card.scaleX = 0.78f
-        card.scaleY = 0.78f
-        card.alpha = 0f
-        card.animate().alpha(1f).setDuration(150).start()
-        IosStyleUtils.springScale(card, 1f, damping = 0.72f, stiffness = 480f)
+        menuSurface = surface
+        surface.measure(MeasureSpec.makeMeasureSpec(cardW, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
+        val h = surface.measuredHeight
+        val fitsBelow = bottom + margin + h <= height - navBarHeightPx
+        val minY = statusBarHeightPx + margin
+        val y = if (fitsBelow) bottom + margin else top - h - margin
+        val lp = LayoutParams(cardW, LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = (cx - cardW / 2).coerceIn(margin, maxOf(margin, width - margin - cardW))
+            topMargin = y.coerceIn(minY, maxOf(minY, height - navBarHeightPx - h - margin))
+        }
+        surface.pivotX = (cx - lp.leftMargin).toFloat().coerceIn(0f, cardW.toFloat())
+        surface.pivotY = if (fitsBelow) 0f else h.toFloat()
+        contextMenuLayer.addView(surface, lp)
+        menuMotion.snap(0f)
+        menuMotion.animate(1f, HeaderSprings.geometry)
     }
 
     private fun addMenuDivider(parent: LinearLayout) {
@@ -1090,8 +1064,11 @@ class AppLibraryOverlayView(
     private fun dismissContextMenu() {
         if (!isContextMenuOpen) return
         isContextMenuOpen = false
-        contextMenuLayer.removeAllViews()
-        contextMenuLayer.visibility = View.GONE
+        menuMotion.animate(0f, HeaderSprings.interactive) {
+            contextMenuLayer.removeAllViews()
+            menuSurface = null
+            contextMenuLayer.visibility = View.GONE
+        }
     }
 
     private fun launchApp(entry: AppEntry) {

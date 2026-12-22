@@ -1,36 +1,31 @@
-# OriginOS 5 Apple App Library (苹果 App 资源库 LSPosed 模块)
+# OriginOS 5 的 App 资源库
 
-为 **iQOO / vivo OriginOS 5 (Android 15)** 打造的 **原版 iOS 风格 App 资源库** LSPosed 模块（基于现代 `libxposed:api:101`）。
+适用于 iQOO 9、OriginOS 5 和 Android 15。模块基于 libxposed API 101，保留系统桌面 `com.bbk.launcher2`。在最后一屏继续向左滑动进入资源库，向右滑动返回。
 
-在 OriginOS 桌面（`com.bbk.launcher2`）滑动到最右侧页面后继续向左滑，即可 1:1 跟手滑出原版 iOS App 资源库，享受实时壁纸底层毛玻璃、2×2 分类文件夹与 A–Z 拼音字母检索体验。
+## v1.5.0 · Glasmio
 
-## 主要特性
+- 手指移动多少，资源库页面就移动多少。桌面和 Dock 以页面位移的 30% 向左退场。松手时结合速度和距离决定打开或收回，回弹途中再次按住可以从当前位置接管。
+- 顶部搜索框、双列分类和图标菜单使用 [Glasmio 的折射与色散着色器](https://github.com/NEORUAA/Glasmio/blob/53cd0dd45f6cd39244bfd060a06a675632c2bcb1/glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/render/optics/NativeGlassRefraction.kt)。按压时高光跟随手指。壁纸不可读取时改用半透明渐变，着色器不可用时保留基础圆角背景。
+- 点分类内的大图标直接打开应用，点右下角小图标组从原卡片位置展开。长按菜单贴近图标，在屏幕下方会改向上展开。
+- 点击顶部胶囊或在网格顶部下拉打开搜索。输入框缩短并显示取消按钮，字母列表复用可见行。支持中文、拼音、首字母及包名。
+- 直接沿用 v1.4.1 的分类规则和系统桌面作用域。建议排序需要系统使用情况数据，无法读取时采用原有回退规则。
 
-- **1:1 跟手滑动切换**：在桌面最后一页向左滑动，桌面与底部 Dock 平滑左移，App 资源库从右侧跟手滑入；支持向右滑、系统返回手势、Home 键平滑退出。
-- **实时硬件壁纸毛玻璃**：调用 Android 12–15 `FLAG_BLUR_BEHIND` 实时渲染桌面壁纸高斯模糊。
-- **原版 iOS 2×2 分类文件夹**：
-  - 顶部居中毛玻璃胶囊搜索栏（`App 资源库`），适配灵动岛安全间距。
-  - 首行固定 **`建议`**（基于系统使用情况统计）与 **`最近添加`**（按安装时间倒序）。
-  - 内置中英文常用 App 智能分类引擎（社交、效率与财务、游戏、实用工具、娱乐、信息与阅读、创意、购物与美食、出行、健康与健美，「其他」自动置底）。
-  - 单个分类 ≤4 个应用时 4 个图标均可直接点开；超过 4 个时右下角展示 **2×2 迷你缩略图组**，点击弹性放大展开 4 列完整分类视图。
-- **A–Z 字母检索与下拉列表**：点击搜索栏或在资源库顶部下拉进入 A–Z 分组列表，支持中文、英文、全拼及拼音首字母搜索，右侧提供带震动反馈的 `A–Z#` 快捷索引条。
-- **长按触感菜单**：长按图标弹出 iOS 毛玻璃菜单（应用信息、卸载 App、刷新资源库）。
+## 安装或更新
 
-## 环境要求
+1. 安装 [AppleAppLibrary-LSPosed.apk](dist/AppleAppLibrary-LSPosed.apk)。包名为 `com.shibo.applibrary`，版本码为 7。当前文件使用 Android 调试签名，和本仓库 v1.4.1 安装包证书相同。
+2. 先打开模块，点「立即预览苹果 App 资源库」。预览可以测试搜索、分类、菜单和右滑退出，桌面联动需要下一步。
+3. 在支持 API 101 的 LSPosed 中启用模块，勾选系统桌面 `com.bbk.launcher2` 和模块自身，回到模块点「刷新并重启 OriginOS 桌面生效」。使用临时 Root 时无需为此次更新重启整台手机。
+4. 回到最后一页，向左滑动。要停用时，在 LSPosed 中关闭模块并重新启动系统桌面。
 
-- Android 13–15（已在 **iQOO 9 / OriginOS 5 / Android 15** 实测）
-- KernelSU / Magisk + Zygisk + **LSPosed**（支持 `libxposed API 101`）
+## 开发
 
-## 安装与使用
+使用 JDK 17、Android SDK 35 和仓库内的 Gradle Wrapper。在 Windows 上执行以下命令。
 
-1. 前往 [Releases](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases) 下载 `AppleAppLibrary-LSPosed.apk` 并安装。
-2. 打开 **LSPosed 管理器 → 模块 → Apple App 资源库**，启用模块并确认已勾选作用域：`系统桌面 (com.bbk.launcher2)` 与模块自身。
-3. 打开 **Apple App 资源库**，点击 **「刷新并重启 OriginOS 桌面生效」**（或手动强行停止一次系统桌面）。
-4. 回到桌面滑到最右一页，继续向左滑动即可唤出苹果 App 资源库。
-
-## 本地编译
-
-```bash
+```powershell
 cd android
-./gradlew assembleDebug
+.\gradlew.bat :app:assembleDebug
 ```
+
+生成文件位于 `android/app/build/outputs/apk/debug/app-debug.apk`。自行编译会使用本机签名。覆盖安装需要签名与已安装版本一致。
+
+[移植说明与测试清单](docs/Glasmio.md)记录了源码版本、验证范围及真机检查步骤。

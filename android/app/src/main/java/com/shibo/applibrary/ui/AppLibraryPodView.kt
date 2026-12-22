@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.TypedValue
+import kotlin.math.roundToInt
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -14,10 +15,7 @@ import android.widget.TextView
 import com.shibo.applibrary.model.AppCategoryPod
 import com.shibo.applibrary.model.AppEntry
 
-/**
- * Exact iOS 26/27 App Library 2x2 category folder pod with AGSL Liquid Glass surface
- * (38dp super-rounded corners, optical edge refraction, chromatic dispersion & interactive highlight).
- */
+/** Proportional icon insets keep a complete two-column grid at different display densities. */
 class AppLibraryPodView(
     context: Context,
     private val pod: AppCategoryPod,
@@ -38,16 +36,16 @@ class AppLibraryPodView(
 
         glassPodBox = LiquidGlassFrameLayout(
             context = context,
-            cornerRadiusDp = 38f,
-            refractionHeightDp = 26f,
-            refractionAmountDp = 44f,
-            chromaticAberration = 0.72f,
-            tintAlpha = 0.14f
+            cornerRadiusDp = (podSizePx * .216f / resources.displayMetrics.density).coerceIn(26f, 42f),
+            refractionHeightDp = 17f,
+            refractionAmountDp = 21f,
+            chromaticAberration = 0.235f,
+            tintAlpha = 0.185f
         ).apply {
             layoutParams = LayoutParams(podSizePx, podSizePx)
             clipChildren = false
             clipToPadding = false
-            IosStyleUtils.attachPressBounce(this, 0.94f)
+            IosStyleUtils.attachPressBounce(this, 0.967f)
             setOnClickListener {
                 if (pod.apps.isNotEmpty()) {
                     IosStyleUtils.performTapHaptic(this)
@@ -56,8 +54,8 @@ class AppLibraryPodView(
             }
         }
 
-        val innerPad = IosStyleUtils.dp(context, 21f)
-        val cellGap = IosStyleUtils.dp(context, 13f)
+        val innerPad = (podSizePx * .096f).roundToInt()
+        val cellGap = (podSizePx * .078f).roundToInt()
         val cellSize = ((podSizePx - innerPad * 2 - cellGap) / 2f).toInt().coerceAtLeast(1)
 
         val slots = arrayOf(
@@ -83,6 +81,7 @@ class AppLibraryPodView(
 
         if (showMiniCluster) {
             val miniContainer = FrameLayout(context).apply {
+                contentDescription = "展开${pod.title}，共 ${apps.size} 个 App"
                 clipChildren = false
                 clipToPadding = false
                 setOnClickListener {
@@ -92,7 +91,7 @@ class AppLibraryPodView(
             }
             IosStyleUtils.attachPressBounce(miniContainer, 0.90f)
 
-            val miniGap = IosStyleUtils.dp(context, 4.5f)
+            val miniGap = (cellSize * .08f).roundToInt()
             val miniSize = ((cellSize - miniGap) / 2f).toInt().coerceAtLeast(1)
             val miniOffsets = arrayOf(
                 intArrayOf(0, 0),
@@ -129,14 +128,14 @@ class AppLibraryPodView(
         val titleView = TextView(context).apply {
             text = pod.title
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setShadowLayer(5f, 0f, 1.5f, Color.argb(135, 0, 0, 0))
-            layoutParams = LayoutParams(podSizePx + IosStyleUtils.dp(context, 8f), LayoutParams.WRAP_CONTENT).apply {
-                topMargin = IosStyleUtils.dp(context, 8f)
+            layoutParams = LayoutParams(podSizePx, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = IosStyleUtils.dp(context, 5f)
             }
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
@@ -159,7 +158,7 @@ class AppLibraryPodView(
                 IosStyleUtils.applyIosIconShape(this, 0.235f)
             }
             if (!isMini) {
-                IosStyleUtils.attachPressBounce(this, 0.87f)
+                IosStyleUtils.attachPressBounce(this, 0.912f)
                 setOnClickListener {
                     IosStyleUtils.performTapHaptic(this)
                     onAppClick(entry, this)

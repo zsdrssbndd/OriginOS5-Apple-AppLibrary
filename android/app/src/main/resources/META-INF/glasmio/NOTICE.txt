@@ -1,0 +1,12 @@
+Glasmio • Copyright 2026 NEORUAA • Apache License 2.0
+https://github.com/NEORUAA/Glasmio/tree/53cd0dd45f6cd39244bfd060a06a675632c2bcb1
+
+NativeGlassRefraction.kt in glasmio-glass is imported unchanged.
+HeaderMotion.kt in glasmio-scaffold is adapted to plain Kotlin state; unused pulse
+channels were removed. App Library uses the critically damped 0.3 s spring and
+the 0.3 parallax ratio from scaffold/navigation/IosNavigationMotion.kt with
+a local View frame driver, gesture arbitration and velocity-aware targeting.
+Original upstream acknowledgements include Kyant and contributors
+(AndroidLiquidGlass / Backdrop) and Miuix contributors (navigation), Apache-2.0.
+No Glasmio sample fonts, icons, wallpapers or Apple binaries are included.
+See Apache-2.0.txt in this directory.

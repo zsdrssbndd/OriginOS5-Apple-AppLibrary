@@ -14,10 +14,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
-import androidx.dynamicanimation.animation.DynamicAnimation
-import androidx.dynamicanimation.animation.SpringAnimation
-import androidx.dynamicanimation.animation.SpringForce
 import kotlin.math.roundToInt
+import io.github.neoruaa.glasmio.scaffold.HeaderSprings
 
 object IosStyleUtils {
 
@@ -94,35 +92,23 @@ object IosStyleUtils {
      * Authentic iOS 26/27 Liquid Glass spring press-bounce animation on icons/pods.
      */
     fun attachPressBounce(view: View, pressedScale: Float = 0.90f) {
-        view.setOnTouchListener { v, event ->
+        // A single track owns both axes even on rapid repeated taps.
+        val motion = GlassSpring(view, 1f) { scale ->
+            view.scaleX = scale
+            view.scaleY = scale
+            if (view is LiquidGlassFrameLayout) view.invalidate()
+        }
+        view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    springScale(v, pressedScale, damping = 0.78f, stiffness = 620f)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    springScale(v, 1f, damping = 0.58f, stiffness = 460f)
-                }
+                MotionEvent.ACTION_DOWN -> motion.animate(pressedScale, HeaderSprings.interactive)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> motion.animate(1f, HeaderSprings.geometry)
             }
             false
         }
-    }
-
-    fun springScale(
-        view: View,
-        target: Float,
-        damping: Float = 0.76f,
-        stiffness: Float = 420f
-    ) {
-        SpringAnimation(view, DynamicAnimation.SCALE_X, target).apply {
-            spring.dampingRatio = damping
-            spring.stiffness = stiffness
-            start()
-        }
-        SpringAnimation(view, DynamicAnimation.SCALE_Y, target).apply {
-            spring.dampingRatio = damping
-            spring.stiffness = stiffness
-            start()
-        }
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) { motion.snap(1f) }
+        })
     }
 
     fun performTapHaptic(view: View) {
