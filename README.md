@@ -2,6 +2,20 @@
 
 适用于 iQOO 9、OriginOS 5 和 Android 15。模块基于 libxposed API 101，保留系统桌面 `com.bbk.launcher2`。在最后一屏继续向左滑动进入资源库，向右滑动返回。
 
+## v1.5.5 · 1:1 平滑推开转场与页内顶部下拉搜索
+
+**[前往 v1.5.5 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.5)** · **[直接下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/main/dist/AppleAppLibrary-LSPosed.apk)**　版本码 12 · 包名 `com.shibo.applibrary`
+
+- **1:1 平滑推开页面转场**：进入或退出 App 资源库时，桌面、Dock 与页码指示器与资源库页面保持 1:1 同步平推，不再缩放或重叠；壁纸模糊背景层下沉至桌面下方，转场过程中保持可见桌面图标清晰。
+- **App 资源库页内顶部下拉搜索**：在资源库主网格页顶部（分类列表位于顶部或搜索胶囊/顶部区域）下拉即可进入搜索，自动聚焦搜索框并弹出系统软键盘；点击搜索胶囊继续可用。
+- **跟手预过渡与无缝弹簧衔接动画**：下拉时分类网格平滑阻尼下移并柔和退让，搜索胶囊高亮微放大并伴随阈值触感反馈；未过阈值松手自然弹簧回弹归位，过阈值松手零跳变衔接搜索展开与反向退出动画。
+- **边界与原生手势隔离**：保留顶部状态栏下拉区（正常呼出系统通知/控制中心），向下浏览后再滑回顶部不误触发搜索，底部上滑不触发搜索，OriginOS 桌面原有上下滑动手势保持不变。
+- **完整保留 v1.5.4 修复**：包含系统桌面激活探测、LauncherApps 与 PackageManager 应用清单合并回退、搜索栏应用数量展示及长按刷新。
+
+可从同签名旧版直接覆盖安装（无需先卸载，**只需重启系统桌面，无需重启手机**）。更新前请确认临时 Root 与 LSPosed 正常运行，核对系统桌面 `com.bbk.launcher2` 与模块自身 `com.shibo.applibrary` 作用域后，在模块内点击「刷新并重启 OriginOS 桌面生效」。
+
+SHA-256: `8e36d913b1a3b1c0a6dbe5cd7b7d061696680b1d271ccc820685de45601b8bb4`
+
 ## v1.5.4 · 激活状态与应用列表修复（测试版）
 
 **[下载 v1.5.4 测试版 APK](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.4)**　版本码 11 · 包名 `com.shibo.applibrary`
@@ -61,10 +75,10 @@ e2e9e5ac07a58be22bab7b338c331b34c329ac002c34d0c049f95963341016d5
 
 ## Glasmio 与资源库交互
 
-- 手指移动多少，资源库页面就移动多少。桌面和 Dock 以页面位移的 30% 向左退场。松手时结合速度和距离决定打开或收回，回弹途中反向拖动可以从当前位置接管。
+- 手指移动多少，资源库页面就移动多少，桌面、Dock 与页码指示器以 1:1 同步向左推开（模糊背景层位于桌面下方）。松手时结合速度和距离决定打开或收回，回弹途中反向拖动可以从当前位置接管。
 - 顶部搜索框、双列分类和图标菜单使用 [Glasmio 的折射与色散着色器](https://github.com/NEORUAA/Glasmio/blob/53cd0dd45f6cd39244bfd060a06a675632c2bcb1/glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/render/optics/NativeGlassRefraction.kt)。按压时高光跟随手指。壁纸不可读取时改用半透明渐变，着色器不可用时保留基础圆角背景。
 - 点分类内的大图标直接打开应用，点右下角小图标组从原卡片位置展开。长按菜单贴近图标，在屏幕下方会改向上展开。
-- 点击顶部胶囊或在网格顶部下拉打开搜索。输入框缩短并显示取消按钮，字母列表复用可见行。支持中文、拼音、首字母及包名。
+- 点击顶部胶囊，或在搜索胶囊与网格顶部下拉，即可带跟手预过渡与无缝弹簧动画打开搜索并自动弹出软键盘。输入框缩短并显示取消按钮，字母列表复用可见行。支持中文、拼音、首字母及包名。
 - 直接沿用 v1.4.1 的分类规则和系统桌面作用域。建议排序需要系统使用情况数据，无法读取时采用原有回退规则。
 
 ## 开发

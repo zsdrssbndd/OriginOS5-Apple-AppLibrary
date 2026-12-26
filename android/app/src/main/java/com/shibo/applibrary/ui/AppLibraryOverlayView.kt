@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import io.github.neoruaa.glasmio.scaffold.HeaderSprings
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -40,14 +42,17 @@ import kotlin.math.abs
  */
 class AppLibraryOverlayView(
     context: Context,
+    attachBackdrop: Boolean = true,
     private val onAppLaunched: (() -> Unit)? = null
 ) : FrameLayout(context) {
 
     private val searchMotion = GlassSpring(this, 0f, ::renderSearch)
     private val menuMotion = GlassSpring(this, 0f, ::renderMenu)
+    private val pullDownSpring = GlassSpring(this, 0f, ::renderPullDown)
     private var disposed = false
     private var generation = 0
     private var gridWidth = 0
+    private var pageProgress = 0f
     private var menuSurface: LiquidGlassFrameLayout? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
@@ -58,15 +63,19 @@ class AppLibraryOverlayView(
     private var pods: List<AppCategoryPod> = emptyList()
     private val podViews = ArrayList<AppLibraryPodView>()
 
-    // Background scrim
+    // Background scrim & blurred wallpaper veil (placed behind Workspace when attached to DragLayer)
+    private val pageBackdropLayer: FrameLayout
     private val scrimView: View
     private val backdropView = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private var backdropRequest = 0
+    val pageBackdropView: View get() = pageBackdropLayer
     val hasPageBackdrop get() = backdropView.drawable != null
 
     // Layer 1: Main 2-column Liquid Glass pod grid + full-pill Liquid Glass search capsule
     private val gridLayer: LinearLayout
     private val searchCapsuleGlass: LiquidGlassFrameLayout
+    private val capsuleGlowView: View
+    private val capsuleInner: LinearLayout
     private val capsuleHint: TextView
     private val podScrollView: ScrollView
     private val podGridContainer: LinearLayout
@@ -96,10 +105,38 @@ class AppLibraryOverlayView(
     private val contextMenuLayer: FrameLayout
     private var isContextMenuOpen = false
 
-    // Pull-down to open A-Z list tracking
-    private var pullStartY = 0f
-    private var pullStartX = 0f
-    private var pullTriggered = false
+    // In-page top pull-down-to-search tracking (settled App Library grid mode only)
+    private var pullDownShiftPx = 0f
+    private var handoffStartShiftPx = 0f
+    private var handoffStartScale = 1f
+    private var handoffStartAlpha = 1f
+    private var handoffStartCapsuleShiftPx = 0f
+    private var handoffStartCapsuleInnerScale = 1f
+    private var handoffStartCapsuleGlowAlpha = 0f
+    private var pullDownArmed = false
+    private var pullDownFromGrid = false
+    private var pullDownActive = false
+    private var pullDownDownRawX = 0f
+    private var pullDownDownRawY = 0f
+    private var pullDownCaptureRawY = 0f
+    private var pullDownRawDistance = 0f
+    private var pullDownCrossedThreshold = false
+    private var searchSessionId = 0
+    private var pendingShowIme: Runnable? = null
+
+    private val pullDownThresholdPx: Float
+        get() = IosStyleUtils.dpF(context, 44f)
+
+    private val pullDownMaxShiftPx: Float
+        get() = IosStyleUtils.dpF(context, 38f)
+
+    private val topEdgeGuardPx: Float
+        get() {
+            val sysTop = rootWindowInsets
+                ?.getInsets(WindowInsets.Type.statusBars())
+                ?.top ?: 0
+            return maxOf(sysTop.toFloat(), statusBarHeightPx.toFloat()) + IosStyleUtils.dpF(context, 4f)
+        }
 
     private val statusBarHeightPx: Int
         get() {
@@ -119,15 +156,47 @@ class AppLibraryOverlayView(
         clipChildren = false
         clipToPadding = false
 
-        // The launcher can cross-fade a pre-blurred wallpaper without relayoutWindow per frame.
-        addView(backdropView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         scrimView = View(context).apply {
             setBackgroundColor(Color.argb(config.scrimAlpha, 12, 14, 22))
+            alpha = 0f
         }
-        addView(scrimView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        backdropView.alpha = 0f
+        // The launcher can cross-fade a pre-blurred wallpaper without relayoutWindow per frame.
+        pageBackdropLayer = FrameLayout(context).apply {
+            isClickable = false
+            isFocusable = false
+            elevation = 0f
+            translationZ = 0f
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            visibility = if (attachBackdrop) View.VISIBLE else View.INVISIBLE
+            addView(backdropView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(scrimView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+        if (attachBackdrop) {
+            addView(pageBackdropLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
 
         // 1. Main Grid Layer
-        gridLayer = LinearLayout(context).apply {
+        gridLayer = object : LinearLayout(context) {
+            override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+                // While armed at the top of podScrollView, prevent residual fling/EdgeEffect
+                // from blocking gridLayer before gesture direction resolves.
+                if (disallowIntercept && pullDownArmed && pullDownFromGrid && isPodScrollAtTop()) {
+                    return
+                }
+                super.requestDisallowInterceptTouchEvent(disallowIntercept)
+            }
+
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                if (handleGridPullDownIntercept(ev)) return true
+                return super.onInterceptTouchEvent(ev)
+            }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (handleGridPullDownTouch(ev)) return true
+                return super.onTouchEvent(ev)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, statusBarHeightPx + IosStyleUtils.dp(context, 18f), 0, 0)
             clipChildren = true
@@ -158,7 +227,7 @@ class AppLibraryOverlayView(
             }
         }
 
-        val capsuleInner = LinearLayout(context).apply {
+        capsuleInner = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -186,6 +255,21 @@ class AppLibraryOverlayView(
             reloadAppsAsync()
             true
         }
+        capsuleGlowView = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = IosStyleUtils.dpF(context, 24f)
+                setColor(Color.argb(115, 255, 255, 255))
+                setStroke(IosStyleUtils.dp(context, 1f).coerceAtLeast(1), Color.argb(180, 255, 255, 255))
+            }
+            alpha = 0f
+            isClickable = false
+            isFocusable = false
+        }
+        searchCapsuleGlass.addView(
+            capsuleGlowView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
         searchCapsuleGlass.addView(capsuleInner)
         gridLayer.addView(searchCapsuleGlass)
 
@@ -204,12 +288,24 @@ class AppLibraryOverlayView(
 
         podScrollView = object : ScrollView(context) {
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-                handlePullDownToSearch(ev)
+                if (pullDownActive) return false
+                if (pullDownArmed && pullDownFromGrid &&
+                    ev.actionMasked == MotionEvent.ACTION_MOVE &&
+                    ev.rawY > pullDownDownRawY && isPodScrollAtTop()
+                ) {
+                    return false
+                }
                 return super.onInterceptTouchEvent(ev)
             }
 
             override fun onTouchEvent(ev: MotionEvent): Boolean {
-                handlePullDownToSearch(ev)
+                if (pullDownActive) return false
+                if (pullDownArmed && pullDownFromGrid &&
+                    ev.actionMasked == MotionEvent.ACTION_MOVE &&
+                    ev.rawY > pullDownDownRawY && isPodScrollAtTop()
+                ) {
+                    return true
+                }
                 return super.onTouchEvent(ev)
             }
 
@@ -485,12 +581,21 @@ class AppLibraryOverlayView(
         }
     }
 
-    /** Content follows the finger. Only the wallpaper veil uses eased opacity. */
+    /** Content follows the finger 1:1. Only the wallpaper veil behind the desktop uses eased opacity. */
     fun updatePageProgress(progress: Float, screenWidth: Int) {
         val p = progress.coerceIn(0f, 1f)
+        pageProgress = p
+        if (p < 0.99f) {
+            if (pullDownArmed || pullDownActive || pullDownShiftPx > 0f || pullDownSpring.running) {
+                cancelPullDownImmediate()
+            }
+            if (isSearchMode) hideKeyboard()
+        }
         val x = (1f - p) * screenWidth
-        scrimView.alpha = LibraryMotion.smooth(p)
-        backdropView.alpha = scrimView.alpha
+        val veil = LibraryMotion.smooth(p)
+        pageBackdropLayer.visibility = if (p > 0f) View.VISIBLE else View.INVISIBLE
+        scrimView.alpha = veil
+        backdropView.alpha = veil
         gridLayer.translationX = x
         expandedLayer.translationX = x
         searchLayer.translationX = x
@@ -498,13 +603,64 @@ class AppLibraryOverlayView(
         invalidateAllLiquidGlass()
     }
 
+    private fun renderPullDown(shiftPx: Float) {
+        pullDownShiftPx = shiftPx.coerceAtLeast(0f)
+        if (isSearchMode || searchMotion.running) return
+        val v = LibraryMotion.pullDownVisualsFromShift(
+            shiftPx = pullDownShiftPx,
+            thresholdPx = pullDownThresholdPx,
+            maxShiftPx = pullDownMaxShiftPx
+        )
+        podScrollView.pivotX = (podScrollView.width * 0.5f).takeIf { it > 0f } ?: (width * 0.5f)
+        podScrollView.pivotY = 0f
+        podScrollView.translationY = v.podShiftPx
+        podScrollView.scaleX = v.podScale
+        podScrollView.scaleY = v.podScale
+        podScrollView.alpha = v.podAlpha
+        searchCapsuleGlass.translationY = v.capsuleShiftPx
+        capsuleInner.scaleX = v.capsuleInnerScale
+        capsuleInner.scaleY = v.capsuleInnerScale
+        capsuleGlowView.alpha = v.capsuleGlowAlpha
+        if (v.podShiftPx > 0.01f) {
+            invalidateAllLiquidGlass()
+        }
+    }
+
+    private fun resetHandoffVisuals() {
+        handoffStartShiftPx = 0f
+        handoffStartScale = 1f
+        handoffStartAlpha = 1f
+        handoffStartCapsuleShiftPx = 0f
+        handoffStartCapsuleInnerScale = 1f
+        handoffStartCapsuleGlowAlpha = 0f
+    }
+
     private fun renderSearch(value: Float) {
         val t = value.coerceIn(0f, 1f)
-        gridLayer.alpha = 1f - LibraryMotion.smooth(t * 1.7f)
-        podScrollView.translationY = IosStyleUtils.dpF(context, 14f) * t
-        searchLayer.alpha = LibraryMotion.smooth(t * 1.7f)
+        val openFade = LibraryMotion.smooth(t * 1.7f)
+        gridLayer.alpha = 1f - openFade
+
+        // Seamless continuation from pull-down pre-transition on open; smooth return to exact rest on close.
+        val baseShift = IosStyleUtils.dpF(context, 24f)
+        podScrollView.pivotX = (podScrollView.width * 0.5f).takeIf { it > 0f } ?: (width * 0.5f)
+        podScrollView.pivotY = 0f
+        podScrollView.translationY = LibraryMotion.searchGridShift(t, handoffStartShiftPx, baseShift)
+        val podScale = LibraryMotion.searchGridScale(t, handoffStartScale)
+        podScrollView.scaleX = podScale
+        podScrollView.scaleY = podScale
+        podScrollView.alpha = LibraryMotion.searchGridAlpha(t, handoffStartAlpha)
+
+        val capsuleY = LibraryMotion.lerp(handoffStartCapsuleShiftPx, 0f, t)
+        searchCapsuleGlass.translationY = capsuleY
+        val innerScale = LibraryMotion.lerp(handoffStartCapsuleInnerScale, 1f, t)
+        capsuleInner.scaleX = innerScale
+        capsuleInner.scaleY = innerScale
+        capsuleGlowView.alpha = LibraryMotion.lerp(handoffStartCapsuleGlowAlpha, 0f, t)
+
+        searchLayer.alpha = openFade
         val span = activeSearchGlass.width.takeIf { it > 0 } ?: (width - IosStyleUtils.dp(context, 90f)).coerceAtLeast(1)
         val extra = IosStyleUtils.dpF(context, 54f) * (1f - value)
+        activeSearchGlass.translationY = capsuleY
         activeSearchGlass.pivotX = 0f
         activeSearchGlass.scaleX = (1f + extra / span).coerceIn(.9f, 1.4f)
         // Keep type undistorted while the capsule makes room for the cancel control.
@@ -513,12 +669,18 @@ class AppLibraryOverlayView(
             scaleX = 1f / activeSearchGlass.scaleX
             translationX = (span * .28f) * (1f - t)
         }
+        cancelSearch.translationY = capsuleY
         cancelSearch.alpha = LibraryMotion.smooth((t - .18f) / .82f)
         cancelSearch.scaleX = .55f + .45f * value
         cancelSearch.scaleY = cancelSearch.scaleX
-        alphaScrollView.alpha = LibraryMotion.smooth((t - .15f) / .85f)
+        alphaScrollView.alpha = LibraryMotion.smooth((t - .12f) / .88f)
         alphabetIndex.alpha = alphaScrollView.alpha
-        alphaScrollView.translationY = IosStyleUtils.dpF(context, 26f) * (1f - value)
+        alphaScrollView.pivotX = (alphaScrollView.width * 0.5f).takeIf { it > 0f } ?: (width * 0.5f)
+        alphaScrollView.pivotY = 0f
+        val listScale = LibraryMotion.lerp(0.965f, 1f, t)
+        alphaScrollView.scaleX = listScale
+        alphaScrollView.scaleY = listScale
+        alphaScrollView.translationY = IosStyleUtils.dpF(context, 32f) * (1f - value)
         activeSearchGlass.invalidate()
         cancelSearch.invalidate()
     }
@@ -547,10 +709,14 @@ class AppLibraryOverlayView(
     fun dispose() {
         disposed = true
         generation++
+        searchSessionId++
+        cancelPendingShowIme()
         mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
+        pageBackdropLayer.visibility = View.INVISIBLE
         backdropView.setImageDrawable(null)
         expandedLayer.reset()
+        pullDownSpring.cancel()
         searchMotion.cancel()
         menuMotion.cancel()
     }
@@ -622,10 +788,18 @@ class AppLibraryOverlayView(
     }
 
     fun resetToGridImmediate() {
+        searchSessionId++
+        cancelPendingShowIme()
         if (isSearchMode) hideKeyboard()
         isContextMenuOpen = false
         isExpandedOpen = false
         isSearchMode = false
+        resetHandoffVisuals()
+        cancelPullDownImmediate()
+        gridLayer.translationY = 0f
+        gridLayer.scaleX = 1f
+        gridLayer.scaleY = 1f
+        gridLayer.alpha = 1f
         if (expandedLayer.visibility == View.VISIBLE) expandedLayer.reset()
         if (searchLayer.visibility != View.VISIBLE && contextMenuLayer.visibility != View.VISIBLE &&
             !searchMotion.running && !menuMotion.running) {
@@ -644,29 +818,211 @@ class AppLibraryOverlayView(
         gridLayer.alpha = 1f
         gridLayer.scaleX = 1f
         gridLayer.scaleY = 1f
+        gridLayer.translationY = 0f
+        resetHandoffVisuals()
+        cancelPullDownImmediate()
         podScrollView.scrollTo(0, 0)
     }
 
-    private fun handlePullDownToSearch(ev: MotionEvent) {
-        if (isSearchMode || isExpandedOpen || isContextMenuOpen) return
+    private fun isPodScrollAtTop(): Boolean =
+        podScrollView.scrollY <= IosStyleUtils.dp(context, 2f)
+
+    private fun isInHeaderZone(gridLocalY: Float): Boolean {
+        val scrollTop = podScrollView.top
+        return if (scrollTop > 0) {
+            gridLocalY < scrollTop
+        } else {
+            gridLocalY < statusBarHeightPx + IosStyleUtils.dpF(context, 80f)
+        }
+    }
+
+    private fun armPullDownIfEligible(ev: MotionEvent) {
+        pullDownArmed = false
+        pullDownFromGrid = false
+        pullDownActive = false
+        pullDownRawDistance = 0f
+        pullDownCrossedThreshold = false
+
+        val inHeader = isInHeaderZone(ev.y)
+        val atTop = !inHeader && isPodScrollAtTop()
+        val inTransition = expandedLayer.running || searchMotion.running || menuMotion.running
+        val eligible = LibraryMotion.canArmPullDownToSearch(
+            pageProgress = pageProgress,
+            inSubMode = isInSubMode(),
+            inTransition = inTransition,
+            downY = ev.y,
+            viewportHeight = gridLayer.height.takeIf { it > 0 } ?: height,
+            topGuardPx = topEdgeGuardPx,
+            inHeaderZone = inHeader,
+            atScrollTop = atTop
+        )
+        if (eligible) {
+            pullDownArmed = true
+            pullDownFromGrid = atTop
+            pullDownDownRawX = ev.rawX
+            pullDownDownRawY = ev.rawY
+        }
+    }
+
+    private fun tryActivatePullDown(ev: MotionEvent): Boolean {
+        if (!pullDownArmed || pullDownActive) return pullDownActive
+        if (isInSubMode() || pageProgress < 0.99f ||
+            expandedLayer.running || searchMotion.running || menuMotion.running
+        ) {
+            pullDownArmed = false
+            pullDownFromGrid = false
+            return false
+        }
+        val dx = ev.rawX - pullDownDownRawX
+        val dy = ev.rawY - pullDownDownRawY
+        if (LibraryMotion.cancelsPullDownArm(dx, dy, touchSlop)) {
+            pullDownArmed = false
+            pullDownFromGrid = false
+            return false
+        }
+        if (LibraryMotion.isPullDownIntent(dx, dy, touchSlop)) {
+            pullDownActive = true
+            pullDownArmed = false
+            pullDownSpring.cancel()
+            pullDownCaptureRawY = pullDownDownRawY + touchSlop
+            pullDownRawDistance = 0f
+            pullDownCrossedThreshold = false
+            updatePullDownDrag(ev.rawY)
+            return true
+        }
+        return false
+    }
+
+    private fun updatePullDownDrag(rawY: Float) {
+        val rawDown = (rawY - pullDownCaptureRawY).coerceAtLeast(0f)
+        pullDownRawDistance = rawDown
+        val crossed = rawDown >= pullDownThresholdPx
+        if (crossed && !pullDownCrossedThreshold) {
+            pullDownCrossedThreshold = true
+            IosStyleUtils.performIndexTickHaptic(this)
+        } else if (!crossed && pullDownCrossedThreshold) {
+            pullDownCrossedThreshold = false
+        }
+        val shift = LibraryMotion.pullDownDampedShift(rawDown, pullDownMaxShiftPx)
+        pullDownSpring.snap(shift)
+    }
+
+    private fun finishPullDown(cancelled: Boolean) {
+        val rawDown = pullDownRawDistance
+        val wasActive = pullDownActive
+        pullDownArmed = false
+        pullDownFromGrid = false
+        pullDownActive = false
+        pullDownRawDistance = 0f
+        pullDownCrossedThreshold = false
+        if (!wasActive) return
+
+        val shouldTrigger = LibraryMotion.shouldTriggerPullDownSearch(
+            rawDownPx = rawDown,
+            thresholdPx = pullDownThresholdPx,
+            cancelled = cancelled
+        )
+        if (shouldTrigger && pageProgress >= 0.99f && !isInSubMode()) {
+            val visuals = LibraryMotion.pullDownVisualsFromShift(
+                shiftPx = pullDownShiftPx,
+                thresholdPx = pullDownThresholdPx,
+                maxShiftPx = pullDownMaxShiftPx
+            )
+            pullDownSpring.snap(0f, draw = false)
+            pullDownShiftPx = 0f
+            IosStyleUtils.performTapHaptic(this)
+            enterSearchMode(showKeyboard = true, handoff = visuals)
+        } else {
+            pullDownSpring.animate(0f, HeaderSprings.returning)
+        }
+    }
+
+    private fun cancelPullDownImmediate() {
+        pullDownArmed = false
+        pullDownFromGrid = false
+        pullDownActive = false
+        pullDownRawDistance = 0f
+        pullDownCrossedThreshold = false
+        pullDownSpring.snap(0f)
+    }
+
+    private fun handleGridPullDownIntercept(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                pullStartY = ev.rawY
-                pullStartX = ev.rawX
-                pullTriggered = false
+                armPullDownIfEligible(ev)
+                return false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (pullDownActive) {
+                    finishPullDown(cancelled = true)
+                } else {
+                    pullDownArmed = false
+                    pullDownFromGrid = false
+                }
+                return false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!pullTriggered && podScrollView.scrollY == 0) {
-                    val dy = ev.rawY - pullStartY
-                    val dx = abs(ev.rawX - pullStartX)
-                    if (dy > IosStyleUtils.dp(context, 52f) && dy > dx * 1.5f) {
-                        pullTriggered = true
-                        IosStyleUtils.performTapHaptic(this)
-                        enterSearchMode(showKeyboard = false)
-                    }
+                return tryActivatePullDown(ev)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (pullDownActive) {
+                    finishPullDown(cancelled = true)
+                } else {
+                    pullDownArmed = false
+                    pullDownFromGrid = false
                 }
+                return false
             }
         }
+        return false
+    }
+
+    private fun handleGridPullDownTouch(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                return pullDownArmed
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (pullDownActive) {
+                    finishPullDown(cancelled = true)
+                    return true
+                }
+                pullDownArmed = false
+                pullDownFromGrid = false
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (pullDownActive) {
+                    updatePullDownDrag(ev.rawY)
+                    return true
+                }
+                if (pullDownArmed) {
+                    tryActivatePullDown(ev)
+                    return true
+                }
+                return false
+            }
+            MotionEvent.ACTION_UP -> {
+                if (pullDownActive) {
+                    updatePullDownDrag(ev.rawY)
+                    finishPullDown(cancelled = false)
+                    return true
+                }
+                pullDownArmed = false
+                pullDownFromGrid = false
+                return false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (pullDownActive) {
+                    finishPullDown(cancelled = true)
+                    return true
+                }
+                pullDownArmed = false
+                pullDownFromGrid = false
+                return false
+            }
+        }
+        return false
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -747,6 +1103,7 @@ class AppLibraryOverlayView(
 
     private fun openExpandedFolder(pod: AppCategoryPod, anchorPodView: AppLibraryPodView) {
         if (!anchorPodView.isAttachedToWindow || isInSubMode() || expandedLayer.running || searchMotion.running) return
+        cancelPullDownImmediate()
         isExpandedOpen = true
         expandedScrollView.scrollTo(0, 0)
         // Keep only the most recent folder. Removing every row during the final
@@ -840,32 +1197,86 @@ class AppLibraryOverlayView(
         expandedLayer.close(expandedScrollView.scrollY == 0)
     }
 
-    private fun enterSearchMode(showKeyboard: Boolean) {
+    private fun enterSearchMode(
+        showKeyboard: Boolean,
+        handoff: LibraryMotion.PullDownVisuals? = null
+    ) {
         if (isInSubMode() || expandedLayer.running) return
         isSearchMode = true
+        val session = ++searchSessionId
+        cancelPendingShowIme()
+        if (handoff != null) {
+            handoffStartShiftPx = handoff.podShiftPx
+            handoffStartScale = handoff.podScale
+            handoffStartAlpha = handoff.podAlpha
+            handoffStartCapsuleShiftPx = handoff.capsuleShiftPx
+            handoffStartCapsuleInnerScale = handoff.capsuleInnerScale
+            handoffStartCapsuleGlowAlpha = handoff.capsuleGlowAlpha
+        } else {
+            resetHandoffVisuals()
+        }
         if (searchEditText.text.isNullOrEmpty()) rebuildAlphabetList("") else searchEditText.setText("")
         searchLayer.visibility = View.VISIBLE
         searchMotion.snap(0f)
         searchMotion.animate(1f, HeaderSprings.geometry)
         if (showKeyboard) {
-            searchEditText.requestFocus()
-            searchEditText.post {
-                if (isSearchMode && !disposed && isAttachedToWindow) {
-                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.showSoftInput(searchEditText, InputMethodManager.SHOW_IMPLICIT)
-                }
+            requestSearchFocusAndKeyboard(session, attempt = 0)
+        }
+    }
+
+    private fun requestSearchFocusAndKeyboard(session: Int, attempt: Int) {
+        if (!isSearchMode || disposed || session != searchSessionId) return
+        searchEditText.isFocusable = true
+        searchEditText.isFocusableInTouchMode = true
+        searchEditText.requestFocus()
+        val showAction = Runnable {
+            if (!isSearchMode || disposed || session != searchSessionId || !isAttachedToWindow) return@Runnable
+            if (!searchEditText.isFocused) searchEditText.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            val shown = imm?.showSoftInput(searchEditText, InputMethodManager.SHOW_IMPLICIT) == true
+            searchEditText.windowInsetsController?.show(WindowInsets.Type.ime())
+            val imeVisible = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            if ((!shown || !imeVisible) && attempt < 2) {
+                val retry = Runnable { requestSearchFocusAndKeyboard(session, attempt + 1) }
+                pendingShowIme = retry
+                mainHandler.postDelayed(retry, if (attempt == 0) 60L else 140L)
             }
         }
+        pendingShowIme = showAction
+        if (attempt == 0) {
+            searchEditText.post(showAction)
+        } else {
+            showAction.run()
+        }
+    }
+
+    private fun cancelPendingShowIme() {
+        pendingShowIme?.let {
+            searchEditText.removeCallbacks(it)
+            mainHandler.removeCallbacks(it)
+        }
+        pendingShowIme = null
     }
 
     private fun exitSearchMode() {
         if (!isSearchMode) return
         isSearchMode = false
+        searchSessionId++
+        cancelPendingShowIme()
         hideKeyboard()
         searchEditText.clearFocus()
+        resetHandoffVisuals()
+        pullDownSpring.snap(0f, draw = false)
+        pullDownShiftPx = 0f
         searchMotion.animate(0f, HeaderSprings.geometry) {
             searchLayer.visibility = View.GONE
             searchEditText.text?.clear()
+            gridLayer.alpha = 1f
+            gridLayer.scaleX = 1f
+            gridLayer.scaleY = 1f
+            gridLayer.translationY = 0f
+            resetHandoffVisuals()
+            cancelPullDownImmediate()
         }
     }
 
@@ -958,6 +1369,7 @@ class AppLibraryOverlayView(
     }
 
     private fun showContextMenu(entry: AppEntry, anchor: View) {
+        cancelPullDownImmediate()
         contextMenuLayer.removeAllViews()
         isContextMenuOpen = true
         contextMenuLayer.visibility = View.VISIBLE
@@ -1125,7 +1537,12 @@ class AppLibraryOverlayView(
     }
 
     private fun hideKeyboard() {
+        cancelPendingShowIme()
+        searchEditText.windowInsetsController?.hide(WindowInsets.Type.ime())
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(windowToken, 0)
+        val token = searchEditText.windowToken ?: windowToken
+        if (token != null) {
+            imm?.hideSoftInputFromWindow(token, 0)
+        }
     }
 }

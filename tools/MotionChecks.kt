@@ -60,12 +60,19 @@ fun main() {
     check(m.destination(.96f, 2f, 0f, true) == 0f)
     check(m.destination(.05f, -3f, 1f, true) == 1f)
     check(m.smooth(0f) == 0f && m.smooth(1f) == 1f)
+    check(m.parallax == 1f)
     for (w in listOf(360, 720, 1080, 1440)) {
         for (i in 0..w) {
             val p = m.drag(.0f, -i.toFloat(), w)
             check(abs(m.drag(p, i.toFloat(), w)) < 1e-5f)
             check(m.smooth(p) in 0f..1f)
+            // 1:1 push: desktop right edge meets incoming App Library left edge with zero overlap.
+            val desktopRight = w + m.desktopOffset(p, w)
+            val libraryLeft = (1f - p) * w
+            check(abs(desktopRight - libraryLeft) < 1e-3f)
         }
+        check(m.desktopOffset(0f, w) == 0f)
+        check(m.desktopOffset(1f, w) == -w.toFloat())
     }
     for (fps in listOf(60, 90, 120, 144)) {
         for (secondDownMs in listOf(0, 16, 50, 90, 180, 240)) {
@@ -109,5 +116,76 @@ fun main() {
         t.value
     }
     check(states.max() - states.min() < 0.00001f)
-    println("Motion checks passed: 4 widths, 4 refresh rates, 4 spring profiles, drag/reversal/cancel.")
+
+    // In-page App Library top pull-down-to-search checks (settled grid mode only).
+    // 1. Scope & top status-bar guard zone checks
+    check(m.canArmPullDownToSearch(1f, false, false, 240f, 2400, 126f, inHeaderZone = true, atScrollTop = false))
+    check(m.canArmPullDownToSearch(0.995f, false, false, 700f, 2400, 126f, inHeaderZone = false, atScrollTop = true))
+    check(!m.canArmPullDownToSearch(0.95f, false, false, 240f, 2400, 126f, inHeaderZone = true, atScrollTop = false))
+    check(!m.canArmPullDownToSearch(0f, false, false, 700f, 2400, 126f, inHeaderZone = false, atScrollTop = true))
+    check(!m.canArmPullDownToSearch(1f, true, false, 240f, 2400, 126f, inHeaderZone = true, atScrollTop = false))
+    check(!m.canArmPullDownToSearch(1f, false, true, 240f, 2400, 126f, inHeaderZone = true, atScrollTop = false))
+    // Scrolled down in pod list (not header, not at top) must NOT arm pull-down-to-search so list scrolls back up normally.
+    check(!m.canArmPullDownToSearch(1f, false, false, 900f, 2400, 126f, inHeaderZone = false, atScrollTop = false))
+    // Top system status-bar guard zone must NEVER arm pull-down-to-search (preserves Notification/Control Center).
+    check(!m.canArmPullDownToSearch(1f, false, false, 40f, 2400, 126f, inHeaderZone = true, atScrollTop = true))
+    check(!m.canArmPullDownToSearch(1f, false, false, 125f, 2400, 126f, inHeaderZone = true, atScrollTop = true))
+    check(m.canArmPullDownToSearch(1f, false, false, 126f, 2400, 126f, inHeaderZone = true, atScrollTop = true))
+
+    // 2. Intent & disarm direction checks (right-swipe close and upward scroll stay unblocked; bottom upward swipe never triggers)
+    check(m.isPullDownIntent(0f, 30f, 24))
+    check(m.isPullDownIntent(18f, 30f, 24))
+    check(!m.isPullDownIntent(0f, 20f, 24))
+    check(!m.isPullDownIntent(25f, 30f, 24))
+    check(!m.isPullDownIntent(0f, -40f, 24))
+    check(!m.isPullDownIntent(60f, 10f, 24))
+    check(m.cancelsPullDownArm(0f, -30f, 24))
+    check(m.cancelsPullDownArm(30f, 0f, 24))
+    check(m.cancelsPullDownArm(30f, 28f, 24))
+    check(m.cancelsPullDownArm(-30f, 30f, 24))
+    check(!m.cancelsPullDownArm(0f, 30f, 24))
+    check(!m.cancelsPullDownArm(10f, 10f, 24))
+
+    // 3. Damping curve monotonicity, bounds & threshold trigger checks
+    val maxShift = 96f
+    val threshold = 132f
+    var prevShift = -1f
+    for (raw in 0..800 step 10) {
+        val s = m.pullDownDampedShift(raw.toFloat(), maxShift)
+        check(s >= 0f && s < maxShift)
+        check(s > prevShift)
+        prevShift = s
+    }
+    check(m.pullDownDampedShift(-50f, maxShift) == 0f)
+    check(m.pullDownDampedShift(0f, maxShift) == 0f)
+    check(m.pullDownReadiness(0f, threshold) == 0f)
+    check(abs(m.pullDownReadiness(threshold * 0.5f, threshold) - 0.5f) < 1e-5f)
+    check(m.pullDownReadiness(threshold, threshold) == 1f)
+    check(m.pullDownReadiness(threshold * 2f, threshold) == 1f)
+    check(!m.shouldTriggerPullDownSearch(threshold - 1f, threshold, cancelled = false))
+    check(m.shouldTriggerPullDownSearch(threshold, threshold, cancelled = false))
+    check(m.shouldTriggerPullDownSearch(threshold * 2f, threshold, cancelled = false))
+    check(!m.shouldTriggerPullDownSearch(threshold * 2f, threshold, cancelled = true))
+
+    // 4. Seamless transition handoff & rest continuity checks
+    val restV = m.pullDownVisualsFromShift(0f, threshold, maxShift)
+    check(restV.podShiftPx == 0f && restV.podScale == 1f && restV.podAlpha == 1f)
+    check(restV.capsuleShiftPx == 0f && restV.capsuleInnerScale == 1f && restV.capsuleGlowAlpha == 0f)
+    val midShift = m.pullDownDampedShift(threshold * 1.4f, maxShift)
+    val midV = m.pullDownVisualsFromShift(midShift, threshold, maxShift)
+    check(midV.podShiftPx == midShift && midV.podScale < 1f && midV.podAlpha < 1f)
+    check(midV.capsuleShiftPx > 0f && midV.capsuleInnerScale > 1f && midV.capsuleGlowAlpha > 0f)
+    // At t=0 of search open, handoff matches dragged pre-transition frame with zero jump.
+    check(abs(m.searchGridShift(0f, midV.podShiftPx, 72f) - midV.podShiftPx) < 1e-4f)
+    check(abs(m.searchGridScale(0f, midV.podScale) - midV.podScale) < 1e-4f)
+    check(abs(m.searchGridAlpha(0f, midV.podAlpha) - midV.podAlpha) < 1e-4f)
+    // Open progresses monotonically further down, receding & fading to 0.
+    check(m.searchGridShift(1f, midV.podShiftPx, 72f) > midV.podShiftPx)
+    check(m.searchGridScale(1f, midV.podScale) < midV.podScale)
+    check(m.searchGridAlpha(1f, midV.podAlpha) == 0f)
+    // Reverse close (handoff reset to rest) lands at exact rest when t == 0.
+    check(m.searchGridShift(0f, 0f, 72f) == 0f)
+    check(m.searchGridScale(0f, 1f) == 1f)
+    check(m.searchGridAlpha(0f, 1f) == 1f)
+    println("Motion checks passed: 4 widths, 4 refresh rates, 4 spring profiles, drag/reversal/cancel, top pull-down-to-search & handoff.")
 }

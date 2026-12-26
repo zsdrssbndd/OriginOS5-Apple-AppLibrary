@@ -153,11 +153,19 @@ class AppLibraryHook : XposedModule() {
         val dragLayer = findViewByClassName(decor, DRAG_LAYER_CLASS) as? ViewGroup ?: return null
         val workspace = findViewByClassName(dragLayer, "com.bbk.launcher2.ui.Workspace") as? ViewGroup ?: return null
         val hotseat = findViewByClassName(dragLayer, "com.bbk.launcher2.ui.hotseat.Hotseat")
+        val pageIndicator = findViewByIdName(dragLayer, "workspace_indicator")
+            ?: findViewByClassName(dragLayer, "com.bbk.launcher2.ui.indicator.SliderIndicator")
 
-        val ctrl = LauncherAppLibraryController(act, dragLayer, workspace, hotseat)
+        val ctrl = LauncherAppLibraryController(act, dragLayer, workspace, hotseat, pageIndicator)
         controllers[act] = ctrl
         dragLayerControllers[dragLayer] = ctrl
         return ctrl
+    }
+
+    private fun findViewByIdName(root: View, idName: String): View? {
+        val id = root.resources.getIdentifier(idName, "id", LAUNCHER_PKG)
+        if (id != 0) root.findViewById<View>(id)?.let { return it }
+        return null
     }
 
     private fun findViewByClassName(root: View, targetClassName: String): View? {

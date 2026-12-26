@@ -27,7 +27,8 @@ class LauncherAppLibraryController(
     private val activity: Activity,
     private val dragLayer: ViewGroup,
     private val workspace: ViewGroup,
-    private val hotseat: View?
+    private val hotseat: View?,
+    private val pageIndicator: View? = null
 ) {
     companion object {
         private const val TAG = "AppleAppLibrary"
@@ -87,6 +88,12 @@ class LauncherAppLibraryController(
         }
     }
     private var receiverRegistered = false
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
+            if (isOpenOrOpening() || ownsBlur) closeImmediate() else resetDesktopTransforms()
+        }
+    }
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_WALLPAPER_CHANGED) {
@@ -99,7 +106,7 @@ class LauncherAppLibraryController(
     }
 
     init {
-        overlayView = AppLibraryOverlayView(activity) {
+        overlayView = AppLibraryOverlayView(activity, attachBackdrop = false) {
             dragLayer.removeCallbacks(dismissAfterLaunch)
             dragLayer.postDelayed(dismissAfterLaunch, 260L)
         }.apply {
@@ -108,6 +115,7 @@ class LauncherAppLibraryController(
             applyConfig(config)
         }
 
+        ensureBackdropBelowWorkspace()
         dragLayer.addView(
             overlayView,
             ViewGroup.LayoutParams(
@@ -115,6 +123,7 @@ class LauncherAppLibraryController(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+        overlayView.addOnAttachStateChangeListener(attachListener)
         overlayView.preparePageBackdrop()
         overlayView.reloadAppsAsync()
         registerReceivers()
@@ -153,9 +162,12 @@ class LauncherAppLibraryController(
     fun onLauncherDestroy() {
         destroyed = true
         dragLayer.removeCallbacks(dismissAfterLaunch)
-        if (isOpenOrOpening() || ownsBlur) closeImmediate()
+        overlayView.removeOnAttachStateChangeListener(attachListener)
+        if (isOpenOrOpening() || ownsBlur) closeImmediate() else resetDesktopTransforms()
         settleSpring.cancel()
         overlayView.dispose()
+        (overlayView.pageBackdropView.parent as? ViewGroup)?.removeView(overlayView.pageBackdropView)
+        (overlayView.parent as? ViewGroup)?.removeView(overlayView)
         unregisterBackCallback()
         runCatching { activity.unregisterReceiver(probe) }
         if (receiverRegistered) {
@@ -291,6 +303,7 @@ class LauncherAppLibraryController(
                                     settleSpring.cancel()
                                     handingOffToHome = false
                                 }
+                                ensureBackdropBelowWorkspace()
                                 if (dragLayer.getChildAt(dragLayer.childCount - 1) !== overlayView) {
                                     overlayView.bringToFront()
                                 }
@@ -350,7 +363,8 @@ class LauncherAppLibraryController(
 
         for (i in 0 until dragLayer.childCount) {
             val child = dragLayer.getChildAt(i)
-            if (child === workspace || child === hotseat || child === overlayView) continue
+            if (child === workspace || child === hotseat || child === pageIndicator ||
+                child === overlayView || child === overlayView.pageBackdropView) continue
             if (child.visibility == View.VISIBLE && child.alpha > 0.1f) {
                 val cls = child.javaClass.name
                 if (cls.contains("Folder", ignoreCase = true) ||
@@ -379,19 +393,59 @@ class LauncherAppLibraryController(
         return currentPage == count - 1 && scrollX >= lastLeft - IosStyleUtils.dp(activity, 48f)
     }
 
+    private fun ensureBackdropBelowWorkspace() {
+        val backdrop = overlayView.pageBackdropView
+        val workspaceIdx = dragLayer.indexOfChild(workspace)
+        val backdropIdx = dragLayer.indexOfChild(backdrop)
+        val targetIdx = if (workspaceIdx >= 0) workspaceIdx else 0
+        if (backdropIdx < 0) {
+            (backdrop.parent as? ViewGroup)?.removeView(backdrop)
+            dragLayer.addView(
+                backdrop,
+                targetIdx,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        } else if (workspaceIdx >= 0 && backdropIdx > workspaceIdx) {
+            dragLayer.removeView(backdrop)
+            dragLayer.addView(backdrop, workspaceIdx)
+        }
+    }
+
+    private fun resetDesktopTransforms() {
+        workspace.translationX = 0f
+        workspace.scaleX = 1f
+        workspace.scaleY = 1f
+        workspace.alpha = 1f
+        hotseat?.apply {
+            translationX = 0f
+            scaleX = 1f
+            scaleY = 1f
+            alpha = 1f
+        }
+        pageIndicator?.translationX = 0f
+    }
+
     private fun applyProgress(p: Float, screenW: Int) {
         progress = p.coerceIn(0f, 1f)
         val depth = LibraryMotion.smooth(progress)
-        val offset = -screenW * LibraryMotion.parallax * progress
-        workspace.translationX = offset
-        workspace.scaleX = 1f - depth * .035f
-        workspace.scaleY = workspace.scaleX
-        workspace.alpha = 1f - depth
-        hotseat?.apply {
-            translationX = offset
-            scaleX = 1f - depth * .045f
-            scaleY = scaleX
-            alpha = 1f - LibraryMotion.smooth(progress * 1.25f)
+        if (progress <= 0f) {
+            resetDesktopTransforms()
+        } else {
+            val offset = LibraryMotion.desktopOffset(progress, screenW)
+            workspace.translationX = offset
+            workspace.scaleX = 1f
+            workspace.scaleY = 1f
+            workspace.alpha = 1f
+            hotseat?.apply {
+                translationX = offset
+                scaleX = 1f
+                scaleY = 1f
+                alpha = 1f
+            }
+            pageIndicator?.translationX = offset
         }
         overlayView.visibility = if (progress > 0f) View.VISIBLE else View.INVISIBLE
         overlayView.updatePageProgress(progress, screenW)
@@ -440,8 +494,10 @@ class LauncherAppLibraryController(
             overlayView.invalidateAllLiquidGlass()
         } else {
             unregisterBackCallback()
+            resetDesktopTransforms()
             overlayView.resetToGridImmediate()
             overlayView.visibility = View.INVISIBLE
+            overlayView.pageBackdropView.visibility = View.INVISIBLE
         }
     }
 
