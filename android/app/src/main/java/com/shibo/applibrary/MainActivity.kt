@@ -2,6 +2,7 @@ package com.shibo.applibrary
 
 import android.app.AppOpsManager
 import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -28,6 +29,8 @@ class MainActivity : AppCompatActivity() {
 
     private var config = AppLibraryConfig.Snapshot()
     private lateinit var statusBadge: TextView
+    private lateinit var scopeHint: TextView
+    private var probeId = 0
     private lateinit var usageBadge: TextView
 
     // Hooked by AppLibraryHook to return true when LSPosed module is active
@@ -100,8 +103,8 @@ class MainActivity : AppCompatActivity() {
         statusCard.addView(statusRow)
 
         addDivider(statusCard)
-        val scopeHint = TextView(this).apply {
-            text = "作用域：系统桌面 (com.bbk.launcher2) + 本模块。在桌面最后一页向左滑动即可 1:1 跟手拉出 App 资源库。"
+        scopeHint = TextView(this).apply {
+            text = "正在检查系统桌面是否已接入资源库…"
             setTextColor(Color.parseColor("#8C95A8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(
@@ -112,6 +115,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         statusCard.addView(scopeHint)
+        statusCard.setOnClickListener { refreshStatusBadges() }
         container.addView(statusCard)
 
         // Main Controls Card
@@ -183,7 +187,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         container.addView(createActionButton("刷新并重启 OriginOS 桌面生效", "#242A3A") {
-            sendBroadcast(Intent(AppLibraryConfig.ACTION_REFRESH))
+            sendBroadcast(Intent(AppLibraryConfig.ACTION_REFRESH).setPackage(AppLibraryConfig.LAUNCHER))
             val ok = runCatching {
                 val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "am force-stop com.bbk.launcher2"))
                 p.waitFor() == 0
@@ -200,17 +204,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStatusBadges() {
-        val active = isModuleActivated()
-        statusBadge.text = if (active) "已激活" else "未激活"
+        val id = ++probeId
+        val self = runCatching { isModuleActivated() }.getOrDefault(false)
+        showStatus("检测中", false, "正在检查系统桌面是否已接入资源库…")
+        fun complete(code: Int, state: String?) {
+            if (id != probeId || isDestroyed || isFinishing) return
+            ++probeId
+            when {
+                code == BuildConfig.VERSION_CODE && state == "enabled" ->
+                    showStatus("已激活", true, "系统桌面已接入 v${BuildConfig.VERSION_NAME}。在桌面最后一屏向左滑动即可打开资源库。")
+                code == BuildConfig.VERSION_CODE && state == "disabled" ->
+                    showStatus("已加载 · 已关闭", false, "桌面模块已加载，请打开下方的资源库开关。")
+                code > 0 -> showStatus("请重启桌面", false, "桌面仍在使用其他版本，请重启系统桌面。")
+                else -> showStatus(if (self) "自身已加载" else "桌面待确认", false,
+                    "未收到系统桌面响应。请确认 LSPosed 已勾选系统桌面 (com.bbk.launcher2)，更新后重启桌面，回到此处点按重试。")
+            }
+        }
+        val reply = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = complete(resultCode, resultData)
+        }
+        runCatching {
+            sendOrderedBroadcast(Intent(AppLibraryConfig.ACTION_PROBE).setPackage(AppLibraryConfig.LAUNCHER)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND or Intent.FLAG_RECEIVER_REGISTERED_ONLY),
+                null, reply, null, 0, null, null)
+        }.onFailure { complete(0, null) }
+        statusBadge.postDelayed({ complete(0, null) }, 3000L)
+        val hasUsage = hasUsageStatsPermission()
+        usageBadge.text = if (hasUsage) "已授权" else "去授权 >"
+        usageBadge.setTextColor(if (hasUsage) Color.parseColor("#30D158") else Color.parseColor("#0A84FF"))
+    }
+
+    private fun showStatus(label: String, active: Boolean, hint: String) {
+        statusBadge.text = label
+        scopeHint.text = hint
         statusBadge.setTextColor(if (active) Color.parseColor("#30D158") else Color.parseColor("#FF9F0A"))
         statusBadge.background = GradientDrawable().apply {
             cornerRadius = IosStyleUtils.dpF(this@MainActivity, 8f)
             setColor(if (active) Color.argb(38, 48, 209, 88) else Color.argb(38, 255, 159, 10))
         }
-
-        val hasUsage = hasUsageStatsPermission()
-        usageBadge.text = if (hasUsage) "已授权" else "去授权 >"
-        usageBadge.setTextColor(if (hasUsage) Color.parseColor("#30D158") else Color.parseColor("#0A84FF"))
     }
 
     private fun hasUsageStatsPermission(): Boolean {
@@ -238,7 +269,7 @@ class MainActivity : AppCompatActivity() {
         }
         config = next
         AppLibraryConfig.write(this, next)
-        sendBroadcast(Intent(AppLibraryConfig.ACTION_REFRESH))
+        sendBroadcast(Intent(AppLibraryConfig.ACTION_REFRESH).setPackage(AppLibraryConfig.LAUNCHER))
     }
 
     private fun blurStyleLabel(radius: Int): String = when {

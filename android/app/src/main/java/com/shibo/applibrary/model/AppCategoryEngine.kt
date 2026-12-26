@@ -4,7 +4,11 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.ComponentName
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.os.Process
+import android.util.Log
 import java.util.Locale
 
 object AppCategoryEngine {
@@ -222,29 +226,46 @@ object AppCategoryEngine {
         val pm = context.packageManager
         val usageMap = queryUsageScores(context)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolveList = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-
+        // Use the current user only. A launchable alias has its own component.
+        val launcher = runCatching {
+            context.getSystemService(LauncherApps::class.java)
+                ?.getActivityList(null, Process.myUserHandle()).orEmpty()
+                .associateBy { it.componentName }
+        }.onFailure { Log.w("AppleAppLibrary", "LauncherApps unavailable", it) }
+            .getOrDefault(emptyMap())
+        val resolved = linkedMapOf<ComponentName, android.content.pm.ResolveInfo>()
+        for (flags in listOf(0, PackageManager.MATCH_ALL)) {
+            val matches = runCatching { pm.queryIntentActivities(intent, flags) }
+                .onFailure { Log.w("AppleAppLibrary", "Launcher query failed ($flags)", it) }
+                .getOrDefault(emptyList())
+            for (ri in matches) {
+                val ai = ri.activityInfo ?: continue
+                if (!ai.enabled || !ai.exported || ai.packageName == null || ai.name == null) continue
+                resolved.putIfAbsent(ComponentName(ai.packageName, ai.name), ri)
+            }
+        }
         val normalizer = IconNormalizer(context.resources)
-        val seen = HashSet<String>()
-        val result = ArrayList<AppEntry>(resolveList.size)
-
-        for (ri in resolveList) {
-            val ai = ri.activityInfo ?: continue
-            val pkg = ai.packageName ?: continue
-            val act = ai.name ?: continue
-            val key = "$pkg/$act"
-            if (!seen.add(key)) continue
-            if (pkg == "com.bbk.launcher2") continue
-
-            val label = runCatching { ri.loadLabel(pm).toString().trim() }
-                .getOrDefault(pkg)
-                .ifEmpty { pkg }
-
-            val icon = runCatching { ri.loadIcon(pm) }.getOrNull() ?: continue
-            val pkgInfo = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
-            val appInfo = ai.applicationInfo
+        val result = ArrayList<AppEntry>()
+        for (component in launcher.keys + resolved.keys) {
+            val pkg = component.packageName
+            val act = component.className
+            if (pkg == "com.bbk.launcher2" || act == "android.app.AppDetailsActivity") continue
+            val item = launcher[component]
+            val ri = resolved[component]
+            val appInfo = ri?.activityInfo?.applicationInfo
+                ?: runCatching { item?.applicationInfo }.getOrNull() ?: continue
+            if (!appInfo.enabled) continue
+            val label = (runCatching { ri?.loadLabel(pm) }.getOrNull()
+                ?: runCatching { item?.label }.getOrNull()
+                ?: runCatching { appInfo.loadLabel(pm) }.getOrNull())
+                ?.toString()?.trim().orEmpty().ifEmpty { pkg }
+            val icon = runCatching { ri?.loadIcon(pm) }.getOrNull()
+                ?: runCatching { item?.getIcon(0) }.getOrNull()
+                ?: runCatching { appInfo.loadIcon(pm) }.getOrNull()
+                ?: pm.defaultActivityIcon
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            val firstInstall = pkgInfo?.firstInstallTime ?: 0L
+            val firstInstall = runCatching { item?.firstInstallTime }.getOrNull()
+                ?: runCatching { pm.getPackageInfo(pkg, 0).firstInstallTime }.getOrDefault(0L)
             val sortKeys = PinyinHelper.buildSortKeys(label)
 
             result.add(
@@ -265,6 +286,7 @@ object AppCategoryEngine {
             )
         }
 
+        Log.i("AppleAppLibrary", "LauncherApps=${launcher.size} PM=${resolved.size} entries=${result.size}")
         result.sortWith(compareBy<AppEntry> { it.sortKey }.thenBy { it.label.lowercase(Locale.ROOT) })
         return result
     }

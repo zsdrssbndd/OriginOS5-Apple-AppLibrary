@@ -2,6 +2,20 @@
 
 适用于 iQOO 9、OriginOS 5 和 Android 15。模块基于 libxposed API 101，保留系统桌面 `com.bbk.launcher2`。在最后一屏继续向左滑动进入资源库，向右滑动返回。
 
+## v1.5.4 · 激活状态与应用列表修复（测试版）
+
+**[下载 v1.5.4 测试版 APK](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.4)**　版本码 11 · 包名 `com.shibo.applibrary`
+
+- 使用系统桌面响应探测模块是否已加载，区分已激活、已关闭、需重启桌面和待确认。
+- 合并 LauncherApps 和 PackageManager 的应用查询结果，补充应用图标和标签回退机制。
+- 搜索栏显示应用数量，长按可刷新；应用读取失败时保留原列表并提示重试。
+
+更新前确认 Root 与 LSPosed 正常运行。可从同签名的 v1.5.3 覆盖安装，核对系统桌面和模块自身作用域，点击「刷新并重启 OriginOS 桌面生效」，无需重启手机。安装后检查激活状态、应用数量和长按搜索栏刷新功能。
+
+本测试包已编译并验证签名与 SHA-256，尚未确认在 iQOO 9 上安装或验证本次修复。稳定发布版仍为 v1.5.3。
+
+SHA-256: `430ecc3a60d6c2142d03fdb53fdb9784c6101976ac0c0732e14fc35d49ca5f46`
+
 ## 更新到 v1.5.3
 
 **[下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/07f417f3d45312737ef7217bd93319b3ecaa9ce9/dist/AppleAppLibrary-LSPosed.apk)**　版本码 10 · 包名 `com.shibo.applibrary`

@@ -67,6 +67,7 @@ class AppLibraryOverlayView(
     // Layer 1: Main 2-column Liquid Glass pod grid + full-pill Liquid Glass search capsule
     private val gridLayer: LinearLayout
     private val searchCapsuleGlass: LiquidGlassFrameLayout
+    private val capsuleHint: TextView
     private val podScrollView: ScrollView
     private val podGridContainer: LinearLayout
 
@@ -171,8 +172,8 @@ class AppLibraryOverlayView(
                 rightMargin = IosStyleUtils.dp(context, 7f)
             }
         }
-        val capsuleHint = TextView(context).apply {
-            text = "App 资源库"
+        capsuleHint = TextView(context).apply {
+            text = "正在读取应用…"
             setTextColor(Color.argb(230, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -180,6 +181,11 @@ class AppLibraryOverlayView(
         }
         capsuleInner.addView(capsuleIcon)
         capsuleInner.addView(capsuleHint)
+        searchCapsuleGlass.setOnLongClickListener {
+            capsuleHint.text = "正在刷新…"
+            reloadAppsAsync()
+            true
+        }
         searchCapsuleGlass.addView(capsuleInner)
         gridLayer.addView(searchCapsuleGlass)
 
@@ -561,12 +567,12 @@ class AppLibraryOverlayView(
         }
     }
 
-    fun reloadAppsAsync() {
+    fun reloadAppsAsync(retry: Boolean = true) {
         if (disposed) return
         val request = ++generation
         executor.execute {
             // Warm up Liquid Glass blurred wallpaper cache on background thread
-            LiquidGlassBackdropCache.getWallpaperBitmap(context)
+            runCatching { LiquidGlassBackdropCache.getWallpaperBitmap(context) }
             val loaded = runCatching { AppCategoryEngine.loadAllApps(context) }
                 .onFailure { android.util.Log.e("AppleAppLibrary", "loadAllApps failed", it) }
                 .getOrDefault(emptyList())
@@ -574,6 +580,18 @@ class AppLibraryOverlayView(
             android.util.Log.i("AppleAppLibrary", "Loaded ${loaded.size} apps into ${builtPods.size} pods")
             mainHandler.post {
                 if (disposed || generation != request) return@post
+                if (retry && loaded.size < 10) {
+                    mainHandler.postDelayed({
+                        if (!disposed && generation == request) reloadAppsAsync(retry = false)
+                    }, 2200L)
+                }
+                if (loaded.isEmpty()) {
+                    capsuleHint.text = if (retry) "正在重新读取…" else "未读到应用，长按重试"
+                    return@post
+                }
+                val count = loaded.map { it.packageName }.distinct().size
+                capsuleHint.text = "App 资源库 · $count"
+                searchCapsuleGlass.contentDescription = "共 $count 个应用，点击搜索，长按刷新"
                 allApps = loaded
                 pods = builtPods
                 invalidateAllLiquidGlass()

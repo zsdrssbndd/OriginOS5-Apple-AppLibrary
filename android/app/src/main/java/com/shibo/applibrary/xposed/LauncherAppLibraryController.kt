@@ -78,6 +78,14 @@ class LauncherAppLibraryController(
             OnBackInvokedCallback { handleBackPress() }
         } else null
 
+    private val probe = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != AppLibraryConfig.ACTION_PROBE || !isOrderedBroadcast ||
+                destroyed || !overlayView.isAttachedToWindow) return
+            resultCode = com.shibo.applibrary.BuildConfig.VERSION_CODE
+            resultData = if (config.enabled) "enabled" else "disabled"
+        }
+    }
     private var receiverRegistered = false
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -86,7 +94,7 @@ class LauncherAppLibraryController(
                 return
             }
             refreshConfig()
-            if (intent?.action != AppLibraryConfig.ACTION_REFRESH) overlayView.reloadAppsAsync()
+            overlayView.reloadAppsAsync()
         }
     }
 
@@ -149,6 +157,7 @@ class LauncherAppLibraryController(
         settleSpring.cancel()
         overlayView.dispose()
         unregisterBackCallback()
+        runCatching { activity.unregisterReceiver(probe) }
         if (receiverRegistered) {
             runCatching { activity.unregisterReceiver(packageReceiver) }
             receiverRegistered = false
@@ -492,6 +501,10 @@ class LauncherAppLibraryController(
 
     private fun registerReceivers() {
         if (receiverRegistered) return
+        runCatching {
+            activity.registerReceiver(probe, IntentFilter(AppLibraryConfig.ACTION_PROBE),
+                AppLibraryConfig.PROBE_PERMISSION, null, Context.RECEIVER_EXPORTED)
+        }.onFailure { Log.w(TAG, "Launcher status registration failed", it) }
         val pkgFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -500,11 +513,14 @@ class LauncherAppLibraryController(
         }
         val refreshFilter = IntentFilter(AppLibraryConfig.ACTION_REFRESH).apply {
             addAction(Intent.ACTION_WALLPAPER_CHANGED)
+            addAction(Intent.ACTION_USER_UNLOCKED)
+            addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE)
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 activity.registerReceiver(packageReceiver, pkgFilter, Context.RECEIVER_EXPORTED)
-                activity.registerReceiver(packageReceiver, refreshFilter, Context.RECEIVER_EXPORTED)
+                activity.registerReceiver(packageReceiver, refreshFilter, AppLibraryConfig.PROBE_PERMISSION,
+                    null, Context.RECEIVER_EXPORTED)
             } else {
                 activity.registerReceiver(packageReceiver, pkgFilter)
                 activity.registerReceiver(packageReceiver, refreshFilter)

@@ -8,6 +8,9 @@ object AppLibraryConfig {
     const val KEY_BLUR_RADIUS = "shibo_applib_blur_radius"
     const val KEY_SCRIM_ALPHA = "shibo_applib_scrim_alpha"
     const val KEY_ICON_RADIUS_MODE = "shibo_applib_icon_radius" // 0 = iOS squircle, 1 = system original
+    const val ACTION_PROBE = "com.shibo.applibrary.PROBE"
+    const val PROBE_PERMISSION = "com.shibo.applibrary.permission.PROBE"
+    const val LAUNCHER = "com.bbk.launcher2"
     const val ACTION_REFRESH = "com.shibo.applibrary.ACTION_REFRESH"
 
     data class Snapshot(
