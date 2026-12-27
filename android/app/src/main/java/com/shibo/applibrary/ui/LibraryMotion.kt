@@ -29,7 +29,153 @@ internal object LibraryMotion {
 
     fun lerp(from: Float, to: Float, t: Float) = from + (to - from) * t
 
-    fun folderDuration(from: Float, to: Float) = (260 * abs(to - from)).toLong()
+    // Category folder zoom springs: critically damped (bounce = 0f, zero wobble),
+    // ~340ms visual settle matching the iOS App Library folder open & close choreography.
+    val folderOpen = HeaderSpring(.30f, 0f)
+    val folderClose = HeaderSpring(.28f, 0f)
+
+    data class FolderIconPose(
+        val centerX: Float,
+        val centerY: Float,
+        val size: Float,
+        val alpha: Float
+    )
+
+    fun folderIconPose(
+        startCx: Float,
+        startCy: Float,
+        startSize: Float,
+        endCx: Float,
+        endCy: Float,
+        endSize: Float,
+        t: Float,
+        alpha: Float = 1f
+    ): FolderIconPose {
+        val p = t.coerceIn(0f, 1f)
+        return FolderIconPose(
+            centerX = lerp(startCx, endCx, p),
+            centerY = lerp(startCy, endCy, p),
+            size = lerp(startSize, endSize, p),
+            alpha = alpha.coerceIn(0f, 1f)
+        )
+    }
+
+    // Background App Library grid recedes subtly into depth (1.0 -> 0.89) and fades out cleanly in the first ~54%.
+    const val folderGridMinScale = 0.89f
+
+    fun folderGridScale(t: Float): Float {
+        val u = (t.coerceIn(0f, 1f) / 0.72f).coerceIn(0f, 1f)
+        return lerp(1f, folderGridMinScale, u)
+    }
+
+    fun folderGridAlpha(t: Float): Float {
+        val u = (t.coerceIn(0f, 1f) / 0.54f).coerceIn(0f, 1f)
+        return 1f - smooth(u)
+    }
+
+    // Fullscreen dark backdrop intensifies smoothly behind the borderless expanded folder.
+    fun folderBackdropAlpha(t: Float): Float = smooth(t.coerceIn(0f, 1f))
+
+    // Staged opacity with continuous mid-flight reversal anchoring (zero alpha jump on direction change).
+    fun folderStagedAlpha(
+        t: Float,
+        closing: Boolean,
+        openStart: Float,
+        openEnd: Float,
+        closeEnd: Float,
+        closeStart: Float = 1f,
+        anchorT: Float = if (closing) closeStart else 0f,
+        anchorAlpha: Float = if (closing) 1f else 0f
+    ): Float {
+        val p = t.coerceIn(0f, 1f)
+        return if (!closing) {
+            if (anchorT <= openStart && anchorAlpha <= 0f) {
+                val u = ((p - openStart) / (openEnd - openStart).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
+                smooth(u)
+            } else {
+                val startT = if (anchorAlpha <= 0f) maxOf(anchorT, openStart) else anchorT
+                val endT = maxOf(openEnd, (startT + 0.18f).coerceAtMost(1f))
+                val u = ((p - startT) / (endT - startT).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
+                lerp(anchorAlpha.coerceIn(0f, 1f), 1f, smooth(u))
+            }
+        } else {
+            if (anchorT >= closeStart && anchorAlpha >= 1f) {
+                val u = ((p - closeEnd) / (closeStart - closeEnd).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
+                smooth(u)
+            } else {
+                if (anchorAlpha <= 0f) return 0f
+                val span = (closeStart - closeEnd).coerceAtLeast(0.15f)
+                val endT = (anchorT - span).coerceAtLeast(0f)
+                if (anchorT <= endT) return 0f
+                val u = ((p - endT) / (anchorT - endT).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
+                lerp(0f, anchorAlpha.coerceIn(0f, 1f), smooth(u))
+            }
+        }
+    }
+
+    // Icon labels stay hidden during early rapid flight (t < 0.38), fade in 0.38 -> 0.85;
+    // on close, fade out first (1.0 -> 0.65) so shrinking icons don't show jittery text.
+    fun folderLabelAlpha(
+        t: Float,
+        closing: Boolean,
+        anchorT: Float = if (closing) 1f else 0f,
+        anchorAlpha: Float = if (closing) 1f else 0f
+    ): Float = folderStagedAlpha(
+        t = t,
+        closing = closing,
+        openStart = 0.38f,
+        openEnd = 0.85f,
+        closeEnd = 0.65f,
+        closeStart = 1f,
+        anchorT = anchorT,
+        anchorAlpha = anchorAlpha
+    )
+
+    // Large category title fades in & subtly rises/scales during mid-to-late open (0.25 -> 0.85),
+    // fades out early during close (1.0 -> 0.55).
+    fun folderTitleAlpha(
+        t: Float,
+        closing: Boolean,
+        anchorT: Float = if (closing) 1f else 0f,
+        anchorAlpha: Float = if (closing) 1f else 0f
+    ): Float = folderStagedAlpha(
+        t = t,
+        closing = closing,
+        openStart = 0.25f,
+        openEnd = 0.85f,
+        closeEnd = 0.55f,
+        closeStart = 1f,
+        anchorT = anchorT,
+        anchorAlpha = anchorAlpha
+    )
+
+    fun folderTitleScale(t: Float): Float {
+        val u = ((t.coerceIn(0f, 1f) - 0.15f) / 0.85f).coerceIn(0f, 1f)
+        return lerp(0.92f, 1f, smooth(u))
+    }
+
+    fun folderTitleTranslationY(t: Float, maxRisePx: Float): Float {
+        val u = ((t.coerceIn(0f, 1f) - 0.15f) / 0.85f).coerceIn(0f, 1f)
+        return maxRisePx * (1f - smooth(u))
+    }
+
+    // Overflow icons (index >= 7) emerge quickly from the 2x2 mini cluster during open (0.05 -> 0.42),
+    // and fade out early during close (0.85 -> 0.25).
+    fun folderOverflowAlpha(
+        t: Float,
+        closing: Boolean,
+        anchorT: Float = if (closing) 0.85f else 0f,
+        anchorAlpha: Float = if (closing) 1f else 0f
+    ): Float = folderStagedAlpha(
+        t = t,
+        closing = closing,
+        openStart = 0.05f,
+        openEnd = 0.42f,
+        closeEnd = 0.25f,
+        closeStart = 0.85f,
+        anchorT = anchorT,
+        anchorAlpha = anchorAlpha
+    )
 
     fun drag(start: Float, deltaX: Float, width: Int): Float =
         (start - deltaX / width.coerceAtLeast(1)).coerceIn(0f, 1f)

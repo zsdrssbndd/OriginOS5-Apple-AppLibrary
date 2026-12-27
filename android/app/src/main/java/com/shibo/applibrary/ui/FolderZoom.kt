@@ -1,168 +1,484 @@
 package com.shibo.applibrary.ui
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
-import android.graphics.RectF
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
-import com.shibo.applibrary.ui.LibraryMotion.lerp
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.math.roundToInt
 
-/** The expanding clip, the preview icons and the content share a single linear clock. */
-internal class FolderZoom(context: Context, private val grid: ViewGroup) : FrameLayout(context) {
-    private class Tile(val source: ImageView, val target: ImageView) {
+/**
+ * Per-icon shared-element shared-clock folder zoom + background grid depth zoom.
+ *
+ * - First 3 large icons + 2x2 mini cluster icons fly independently from their exact source pod slots
+ *   to their expanded 4-column slots (mini icons scaling up from mini size to full icon size).
+ * - Overflow icons (index >= 7) emerge from the center of the bottom-right 2x2 mini cluster with
+ *   staged opacity, and fade out early during close.
+ * - Background gridLayer scales down subtly into depth (1.0 -> 0.89) and fades out cleanly.
+ * - Driven by a critically-damped GlassSpring with full mid-flight interruption & reversal continuity.
+ */
+internal class FolderZoom(
+    context: Context,
+    private val grid: ViewGroup
+) : FrameLayout(context) {
+
+    private class Tile(
+        val source: ImageView?,
+        val target: ImageView,
+        val label: TextView?
+    ) {
         val start = Rect()
         val end = Rect()
+        var visible = true
+        var endCaptured = false
     }
 
-    private val tiles = ArrayList<Tile>(7)
+    private val motion = GlassSpring(this, 0f, ::render)
+    private val tiles = ArrayList<Tile>()
     private val origin = Rect()
-    private val frame = RectF()
+    private val miniClusterRect = Rect()
+    private val scrollViewport = Rect()
     private val mask = Path()
-    private val plate = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var animator: ValueAnimator? = null
-    private var fraction = 0f
-    private var pod: AppLibraryPodView? = null
-    private var sharedIcons = false
-    val running get() = animator != null
+    private val titleRisePx = IosStyleUtils.dpF(context, 16f)
 
-    fun open(anchor: AppLibraryPodView, icons: List<ImageView>) {
-        pod = anchor
-        anchor.previewIcons.forEachIndexed { i, image -> tiles.add(Tile(image, icons[i])) }
-        captureOrigin(anchor)
-        visibility = VISIBLE
-        animateFraction(1f, true) {}
+    private var pod: AppLibraryPodView? = null
+    private var titleView: TextView? = null
+    private var scrollView: ScrollView? = null
+
+    private var fraction = 0f
+    private var closing = false
+    private var scrolledOnClose = false
+
+    // Mid-flight reversal anchors for continuous staged opacity
+    private var labelAnchorT = 0f
+    private var labelAnchorAlpha = 0f
+    private var lastLabelAlpha = 0f
+
+    private var titleAnchorT = 0f
+    private var titleAnchorAlpha = 0f
+    private var lastTitleAlpha = 0f
+
+    private var overflowAnchorT = 0f
+    private var overflowAnchorAlpha = 0f
+    private var lastOverflowAlpha = 0f
+
+    val running: Boolean get() = motion.running
+
+    fun isClosingFrom(anchor: AppLibraryPodView): Boolean =
+        closing && motion.running && pod === anchor
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // While closing, let touches pass directly through to gridLayer so the user can
+        // immediately reverse back open, tap another pod, or tap search.
+        if (closing || visibility != VISIBLE) return false
+        return super.dispatchTouchEvent(ev)
     }
 
-    fun close(atTop: Boolean) {
-        val anchor = pod?.takeIf { it.isAttachedToWindow }
-        if (anchor != null) captureOrigin(anchor)
-        animateFraction(0f, atTop && anchor != null, ::reset)
+    fun open(
+        anchor: AppLibraryPodView,
+        title: TextView,
+        scroll: ScrollView,
+        icons: List<ImageView>,
+        labels: List<TextView>
+    ) {
+        if (isClosingFrom(anchor)) {
+            reopen()
+            return
+        }
+        if (motion.running || visibility == VISIBLE) {
+            reset()
+        }
+        pod = anchor
+        titleView = title
+        scrollView = scroll
+        closing = false
+        scrolledOnClose = false
+
+        labelAnchorT = 0f
+        labelAnchorAlpha = 0f
+        lastLabelAlpha = 0f
+        titleAnchorT = 0f
+        titleAnchorAlpha = 0f
+        lastTitleAlpha = 0f
+        overflowAnchorT = 0f
+        overflowAnchorAlpha = 0f
+        lastOverflowAlpha = 0f
+
+        tiles.clear()
+        val previews = anchor.previewIcons
+        for (i in icons.indices) {
+            tiles.add(Tile(previews.getOrNull(i), icons[i], labels.getOrNull(i)))
+        }
+
+        captureOrigin(anchor)
+        captureTargets()
+        visibility = VISIBLE
+        isClickable = true
+        motion.snap(0f)
+        motion.animate(1f, LibraryMotion.folderOpen, ::onOpened)
+    }
+
+    fun reopen() {
+        if (!closing && visibility == VISIBLE) return
+        val anchor = pod
+        closing = false
+        isClickable = true
+
+        labelAnchorT = fraction
+        labelAnchorAlpha = lastLabelAlpha
+        titleAnchorT = fraction
+        titleAnchorAlpha = lastTitleAlpha
+        overflowAnchorT = fraction
+        overflowAnchorAlpha = lastOverflowAlpha
+
+        anchor?.takeIf { it.isAttachedToWindow }?.let { captureOrigin(it) }
+        captureTargets()
+        visibility = VISIBLE
+        motion.animate(1f, LibraryMotion.folderOpen, ::onOpened)
+    }
+
+    fun close() {
+        if (visibility != VISIBLE && !motion.running) return
+        if (closing && motion.running) return
+        val wasMidFlight = fraction < 0.999f || motion.running
+        closing = true
+        isClickable = false
+
+        if (!wasMidFlight) {
+            labelAnchorT = 1f
+            labelAnchorAlpha = 1f
+            titleAnchorT = 1f
+            titleAnchorAlpha = 1f
+            overflowAnchorT = 0.85f
+            overflowAnchorAlpha = 1f
+        } else {
+            labelAnchorT = fraction
+            labelAnchorAlpha = lastLabelAlpha
+            titleAnchorT = fraction
+            titleAnchorAlpha = lastTitleAlpha
+            overflowAnchorT = fraction
+            overflowAnchorAlpha = lastOverflowAlpha
+        }
+
+        // Re-measure source pod if attached, and capture each visible icon's current on-screen
+        // position without snapping scrollView back to row 0.
+        pod?.takeIf { it.isAttachedToWindow }?.let { captureOrigin(it) }
+        scrolledOnClose = (scrollView?.scrollY ?: 0) > 0
+        captureTargets()
+        motion.animate(0f, LibraryMotion.folderClose, ::reset)
     }
 
     private fun captureOrigin(anchor: AppLibraryPodView) {
-        // Both layers move together during a page swipe. Store grid-local coordinates.
-        fun bounds(view: View, out: Rect) {
+        // Store grid-local layout coordinates: immune to gridLayer depth scale & press bounce,
+        // and aligned with FolderZoom during horizontal page swipes.
+        fun boundsInGrid(view: View, out: Rect) {
             out.set(0, 0, view.width, view.height)
             grid.offsetDescendantRectToMyCoords(view, out)
         }
-        bounds(anchor.glassPodBox, origin)
-        for (tile in tiles) bounds(tile.source, tile.start)
-    }
 
-    private fun stop() {
-        animator?.run {
-            removeAllUpdateListeners()
-            removeAllListeners()
-            cancel()
+        boundsInGrid(anchor.glassPodBox, origin)
+        val miniView = anchor.miniClusterView
+        if (miniView != null && miniView.width > 0 && miniView.height > 0) {
+            boundsInGrid(miniView, miniClusterRect)
+        } else {
+            miniClusterRect.set(
+                origin.centerX(),
+                origin.centerY(),
+                origin.right,
+                origin.bottom
+            )
         }
-        animator = null
-    }
 
-    fun reset() {
-        stop()
-        visibility = INVISIBLE
+        val miniSide = anchor.previewIcons.getOrNull(3)?.width?.takeIf { it > 0 }
+            ?: (miniClusterRect.width() * 0.46f).roundToInt().coerceAtLeast(1)
+        val halfMini = miniSide / 2
+        val clusterCx = miniClusterRect.centerX()
+        val clusterCy = miniClusterRect.centerY()
+
         for (tile in tiles) {
-            tile.source.alpha = 1f
-            tile.target.alpha = 1f
-        }
-        tiles.clear()
-        pod = null
-        fraction = 0f
-        grid.alpha = 1f
-    }
-
-    private fun animateFraction(to: Float, match: Boolean, complete: () -> Unit) {
-        stop()
-        sharedIcons = match
-        val durationMs = LibraryMotion.folderDuration(fraction, to)
-        if (!ValueAnimator.areAnimatorsEnabled() || durationMs == 0L) {
-            render(to)
-            complete()
-            return
-        }
-        render(fraction)
-        val clock = ValueAnimator.ofFloat(fraction, to)
-        animator = clock
-        clock.interpolator = LinearInterpolator()
-        clock.duration = durationMs
-        clock.addUpdateListener { render(it.animatedValue as Float) }
-        clock.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                animator = null
-                render(to)
-                complete()
+            val src = tile.source
+            if (src != null && src.width > 0 && src.height > 0) {
+                boundsInGrid(src, tile.start)
+            } else {
+                tile.start.set(
+                    clusterCx - halfMini,
+                    clusterCy - halfMini,
+                    clusterCx + halfMini,
+                    clusterCy + halfMini
+                )
             }
-        })
-        clock.start()
+        }
     }
 
-    private fun render(t: Float) {
-        fraction = t
-        grid.alpha = 1f - t
-        getChildAt(0).alpha = t
+    private fun captureTargets() {
+        val sv = scrollView
+        if (sv != null && sv.width > 0 && sv.height > 0) {
+            scrollViewport.set(0, 0, sv.width, sv.height)
+            offsetDescendantRectToMyCoords(sv, scrollViewport)
+        } else {
+            scrollViewport.set(0, 0, width, height)
+        }
+
         for (tile in tiles) {
-            tile.source.alpha = if (sharedIcons) 0f else 1f
-            tile.target.alpha = if (sharedIcons && t < 1f) 0f else 1f
+            val icon = tile.target
+            if (icon.width <= 0 || icon.height <= 0) {
+                tile.endCaptured = false
+                continue
+            }
+            tile.end.set(0, 0, icon.width, icon.height)
+            offsetDescendantRectToMyCoords(icon, tile.end)
+            tile.endCaptured = true
+            tile.visible = scrollViewport.isEmpty ||
+                (tile.end.bottom > scrollViewport.top && tile.end.top < scrollViewport.bottom)
+        }
+    }
+
+    private fun onOpened() {
+        fraction = 1f
+        closing = false
+        scrolledOnClose = false
+        isClickable = true
+        lastTitleAlpha = 1f
+        lastLabelAlpha = 1f
+        lastOverflowAlpha = 1f
+
+        grid.alpha = 0f
+        grid.scaleX = LibraryMotion.folderGridMinScale
+        grid.scaleY = LibraryMotion.folderGridMinScale
+
+        titleView?.apply {
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+            translationY = 0f
+        }
+        for (tile in tiles) {
+            tile.source?.alpha = 0f
+            tile.target.alpha = 1f
+            tile.label?.apply {
+                alpha = 1f
+                translationX = 0f
+                translationY = 0f
+            }
         }
         invalidate()
     }
 
-    override fun dispatchDraw(canvas: Canvas) {
-        val t = fraction
-        canvas.drawColor(Color.argb((66 * t).toInt(), 8, 10, 18))
-        if (t >= 1f || origin.isEmpty || width == 0) {
-            super.dispatchDraw(canvas)
-            return
+    fun reset() {
+        motion.cancel()
+        closing = false
+        scrolledOnClose = false
+        visibility = INVISIBLE
+        isClickable = false
+        fraction = 0f
+
+        grid.alpha = 1f
+        grid.scaleX = 1f
+        grid.scaleY = 1f
+
+        pod?.previewIcons?.forEach { it.alpha = 1f }
+        for (tile in tiles) {
+            tile.source?.alpha = 1f
+            tile.target.alpha = 1f
+            tile.label?.apply {
+                alpha = 1f
+                translationX = 0f
+                translationY = 0f
+            }
         }
-        frame.set(origin.left * (1f - t), origin.top * (1f - t),
-            lerp(origin.right.toFloat(), width.toFloat(), t),
-            lerp(origin.bottom.toFloat(), height.toFloat(), t))
-        val radius = origin.width() * .216f * (1f - t)
-        plate.color = Color.argb((112 * t * (1f - t)).toInt(), 218, 231, 255)
-        canvas.drawRoundRect(frame, radius, radius, plate)
-        canvas.save()
-        mask.rewind()
-        mask.addRoundRect(frame, radius, radius, Path.Direction.CW)
-        canvas.clipPath(mask)
-        canvas.save()
-        canvas.translate(frame.left, frame.top)
-        val scale = frame.width() / width
-        canvas.scale(scale, scale)
+        titleView?.apply {
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+            translationY = 0f
+        }
+
+        tiles.clear()
+        pod = null
+        lastLabelAlpha = 0f
+        lastTitleAlpha = 0f
+        lastOverflowAlpha = 0f
+    }
+
+    private fun render(value: Float) {
+        val t = value.coerceIn(0f, 1f)
+        fraction = t
+
+        // Background App Library grid depth scale & fade
+        val gridScale = LibraryMotion.folderGridScale(t)
+        val gridAlpha = LibraryMotion.folderGridAlpha(t)
+        if (grid.width > 0 && grid.height > 0) {
+            grid.pivotX = grid.width * 0.5f
+            grid.pivotY = grid.height * 0.5f
+        }
+        grid.scaleX = gridScale
+        grid.scaleY = gridScale
+        grid.alpha = gridAlpha
+
+        val settledOpen = !motion.running && !closing && t >= 0.999f
+        val inFlight = !settledOpen && t > 0.001f
+
+        val titleAlpha = if (settledOpen) 1f else LibraryMotion.folderTitleAlpha(t, closing, titleAnchorT, titleAnchorAlpha)
+        val labelAlpha = if (settledOpen) 1f else LibraryMotion.folderLabelAlpha(t, closing, labelAnchorT, labelAnchorAlpha)
+        val overflowAlpha = if (settledOpen) 1f else LibraryMotion.folderOverflowAlpha(t, closing, overflowAnchorT, overflowAnchorAlpha)
+        lastTitleAlpha = titleAlpha
+        lastLabelAlpha = labelAlpha
+        lastOverflowAlpha = overflowAlpha
+
+        titleView?.let { tv ->
+            if (settledOpen) {
+                tv.alpha = 1f
+                tv.scaleX = 1f
+                tv.scaleY = 1f
+                tv.translationY = 0f
+            } else {
+                tv.pivotX = 0f
+                tv.pivotY = tv.height * 0.5f
+                val s = LibraryMotion.folderTitleScale(t)
+                tv.alpha = titleAlpha
+                tv.scaleX = s
+                tv.scaleY = s
+                tv.translationY = LibraryMotion.folderTitleTranslationY(t, titleRisePx)
+            }
+        }
+
+        var needsTargetCapture = false
+        for (tile in tiles) {
+            if (!tile.endCaptured && tile.target.width > 0) {
+                needsTargetCapture = true
+                break
+            }
+        }
+        if (needsTargetCapture) captureTargets()
+
+        for (tile in tiles) {
+            val flying = inFlight && tile.visible && tile.endCaptured && !tile.start.isEmpty
+            // Hide source pod icon whenever its shared element is flying (zero ghosting).
+            // When scrolled off-screen during close, keep source alpha = 1f so it fades in with gridLayer.
+            tile.source?.alpha = when {
+                settledOpen -> 0f
+                flying -> 0f
+                t <= 0.001f -> 1f
+                !closing && tile.visible -> 0f
+                else -> 1f
+            }
+            tile.target.alpha = if (settledOpen) 1f else 0f
+
+            tile.label?.let { lbl ->
+                if (settledOpen) {
+                    lbl.alpha = 1f
+                    lbl.translationX = 0f
+                    lbl.translationY = 0f
+                } else if (flying && labelAlpha > 0.005f) {
+                    val itemAlpha = if (tile.source != null) 1f else overflowAlpha
+                    val pose = LibraryMotion.folderIconPose(
+                        tile.start.exactCenterX(), tile.start.exactCenterY(), tile.start.width().toFloat(),
+                        tile.end.exactCenterX(), tile.end.exactCenterY(), tile.end.width().toFloat(),
+                        t,
+                        itemAlpha
+                    )
+                    lbl.alpha = labelAlpha * pose.alpha
+                    lbl.translationX = pose.centerX - tile.end.exactCenterX()
+                    lbl.translationY = (pose.centerY + pose.size * 0.5f) - tile.end.bottom.toFloat()
+                } else {
+                    lbl.alpha = 0f
+                    lbl.translationX = 0f
+                    lbl.translationY = 0f
+                }
+            }
+        }
+
+        invalidate()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val t = fraction.coerceIn(0f, 1f)
+        val bgAlpha = (92f * LibraryMotion.folderBackdropAlpha(t)).roundToInt().coerceIn(0, 255)
+        if (bgAlpha > 0) {
+            canvas.drawColor(Color.argb(bgAlpha, 8, 10, 18))
+        }
+
         super.dispatchDraw(canvas)
-        canvas.restore()
-        // Draw each preview exactly once. The grid and remaining rows fade underneath.
-        if (sharedIcons) for (tile in tiles) {
+
+        val settledOpen = !motion.running && !closing && t >= 0.999f
+        if (settledOpen || t <= 0.001f || width == 0) return
+
+        var needsTargetCapture = false
+        for (tile in tiles) {
+            if (!tile.endCaptured && tile.target.width > 0) {
+                needsTargetCapture = true
+                break
+            }
+        }
+        if (needsTargetCapture) captureTargets()
+
+        val clipTop = if (scrolledOnClose && scrollViewport.top > 0) {
+            val clipFactor = LibraryMotion.smooth(((t - 0.72f) / 0.28f).coerceIn(0f, 1f))
+            scrollViewport.top * clipFactor
+        } else 0f
+        val clipped = clipTop > 0.5f
+        if (clipped) {
+            canvas.save()
+            canvas.clipRect(0f, clipTop, width.toFloat(), height.toFloat())
+        }
+
+        // Draw overflow icons first (emerging from behind the 2x2 mini cluster), then preview icons on top.
+        drawTilePass(canvas, t, previewOnly = false)
+        drawTilePass(canvas, t, previewOnly = true)
+
+        if (clipped) {
+            canvas.restore()
+        }
+    }
+
+    private fun drawTilePass(canvas: Canvas, t: Float, previewOnly: Boolean) {
+        for (tile in tiles) {
+            val isPreview = tile.source != null
+            if (isPreview != previewOnly) continue
             val icon = tile.target
-            val from = tile.start
-            val to = tile.end
-            if (icon.width == 0 || from.isEmpty) continue
-            to.set(0, 0, icon.width, icon.height)
-            offsetDescendantRectToMyCoords(icon, to)
-            val side = lerp(from.width().toFloat(), to.width().toFloat(), t)
-            val left = lerp(from.exactCenterX(), to.exactCenterX(), t) - side / 2
-            val top = lerp(from.exactCenterY(), to.exactCenterY(), t) - side / 2
+            if (!tile.visible || !tile.endCaptured || icon.width <= 0 || tile.start.isEmpty) continue
+            val itemAlpha = if (isPreview) 1f else lastOverflowAlpha
+            if (itemAlpha < 0.005f) continue
+
+            val pose = LibraryMotion.folderIconPose(
+                tile.start.exactCenterX(), tile.start.exactCenterY(), tile.start.width().toFloat(),
+                tile.end.exactCenterX(), tile.end.exactCenterY(), tile.end.width().toFloat(),
+                t,
+                itemAlpha
+            )
+            if (pose.size <= 0.5f) continue
+
+            val left = pose.centerX - pose.size * 0.5f
+            val top = pose.centerY - pose.size * 0.5f
+            val scale = pose.size / icon.width.toFloat()
+
             canvas.save()
             canvas.translate(left, top)
-            canvas.scale(side / icon.width, side / icon.width)
+            canvas.scale(scale, scale)
             if (icon.clipToOutline) {
                 mask.rewind()
-                val r = icon.width * .235f
+                val r = icon.width * 0.235f
                 mask.addRoundRect(0f, 0f, icon.width.toFloat(), icon.height.toFloat(), r, r, Path.Direction.CW)
                 canvas.clipPath(mask)
             }
-            icon.draw(canvas)
+            if (pose.alpha < 0.995f) {
+                val layer = canvas.saveLayerAlpha(
+                    0f, 0f, icon.width.toFloat(), icon.height.toFloat(),
+                    (pose.alpha * 255f).roundToInt().coerceIn(0, 255)
+                )
+                icon.draw(canvas)
+                canvas.restoreToCount(layer)
+            } else {
+                icon.draw(canvas)
+            }
             canvas.restore()
         }
-        canvas.restore()
     }
 }

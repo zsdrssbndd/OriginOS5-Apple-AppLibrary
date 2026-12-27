@@ -28,6 +28,8 @@ class AppLibraryPodView(
 
     val glassPodBox: LiquidGlassFrameLayout
     internal val previewIcons = ArrayList<ImageView>(7)
+    internal var miniClusterView: FrameLayout? = null
+        private set
 
     init {
         orientation = VERTICAL
@@ -91,6 +93,7 @@ class AppLibraryPodView(
                     onExpandPod(pod, this@AppLibraryPodView)
                 }
             }
+            miniClusterView = miniContainer
             IosStyleUtils.attachPressBounce(miniContainer, 0.90f)
 
             val miniGap = (cellSize * .08f).roundToInt()

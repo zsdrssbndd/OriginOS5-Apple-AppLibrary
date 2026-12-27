@@ -2,9 +2,22 @@
 
 适用于 iQOO 9、OriginOS 5 和 Android 15。模块基于 libxposed API 101，保留系统桌面 `com.bbk.launcher2`。在最后一屏继续向左滑动进入资源库，向右滑动返回。
 
+## v1.5.6 · 逐图标文件夹缩放动画与顶部搜索栏精简
+
+**[前往 v1.5.6 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.6)** · **[直接下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/main/dist/AppleAppLibrary-LSPosed.apk)**　版本码 13 · 包名 `com.shibo.applibrary`
+
+- **逐图标共享元素文件夹展开与收回动画**：展开或关闭分类文件夹时，不再整体缩放单个方框；卡片内前 3 个大图标与右下角 2×2 小图标组各自独立从原位缩放飞入 4 列网格对应槽位，超出预览的图标从 2×2 区域中心柔和缩放显隐；展开期间隐藏源卡片对应预览图标，杜绝重影，并使用无边框全屏暗色磨砂背景；列表向下滚动后关闭仍保持当前可见图标直接飞回而不跳回首行。
+- **背景分类网格景深缩放与淡出**：展开文件夹时，背景 App 资源库网格与搜索胶囊整体平滑向景深缩小（`1.0 -> 0.89`）并在前半程干净淡出；关闭时完全对称地放大回归至 `1.0` 与原透明度。
+- **标题与图标名称分阶段淡入淡出 + 临界阻尼弹簧**：采用无回弹临界阻尼 `GlassSpring` 物理曲线（约 340ms 视觉落位），图标名称在高速飞行初期隐藏并在落位阶段渐显（关闭时最先淡出防文字缩放抖动），大标题中后段微升微缩放淡入；支持展开/关闭途中随时返回、点空白或再点卡片无缝反向衔接，保持连续速度与透明度。
+- **顶部搜索栏精简**：移除搜索胶囊右侧附加的应用数量数字，统一显示简洁的「App 资源库」（仍保留长按刷新与页内顶部下拉搜索）。
+
+可从同签名旧版直接覆盖安装（无需先卸载，**只需重启系统桌面，无需重启手机**）。更新前请确认临时 Root 与 LSPosed 正常运行，核对系统桌面 `com.bbk.launcher2` 与模块自身 `com.shibo.applibrary` 作用域后，在模块内点击「刷新并重启 OriginOS 桌面生效」。
+
+SHA-256: `4f12e88aa502664d2e65f75b83b8f0a69ed1ccf58790051838bf90a3ab548c23`
+
 ## v1.5.5 · 1:1 平滑推开转场与页内顶部下拉搜索
 
-**[前往 v1.5.5 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.5)** · **[直接下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/main/dist/AppleAppLibrary-LSPosed.apk)**　版本码 12 · 包名 `com.shibo.applibrary`
+**[前往 v1.5.5 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.5)**　版本码 12 · 包名 `com.shibo.applibrary`
 
 - **1:1 平滑推开页面转场**：进入或退出 App 资源库时，桌面、Dock 与页码指示器与资源库页面保持 1:1 同步平推，不再缩放或重叠；壁纸模糊背景层下沉至桌面下方，转场过程中保持可见桌面图标清晰。
 - **App 资源库页内顶部下拉搜索**：在资源库主网格页顶部（分类列表位于顶部或搜索胶囊/顶部区域）下拉即可进入搜索，自动聚焦搜索框并弹出系统软键盘；点击搜索胶囊继续可用。

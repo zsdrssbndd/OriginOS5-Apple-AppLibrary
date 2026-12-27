@@ -80,7 +80,7 @@ class AppLibraryOverlayView(
     private val podScrollView: ScrollView
     private val podGridContainer: LinearLayout
 
-    // Layer 2: Expanded category folder (4-column grid + large title, linear zoom from the selected pod)
+    // Layer 2: Expanded category folder (4-column grid + large title, per-icon shared-element zoom)
     private val expandedLayer: FolderZoom
     private val expandedTitleView: TextView
     private val expandedGridContainer: LinearLayout
@@ -88,6 +88,7 @@ class AppLibraryOverlayView(
     private var isExpandedOpen = false
     private var boundFolder: AppCategoryPod? = null
     private val expandedIcons = ArrayList<ImageView>()
+    private val expandedLabels = ArrayList<TextView>()
 
     // Layer 3: Search + A-Z alphabetical list
     private val searchLayer: FrameLayout
@@ -368,10 +369,12 @@ class AppLibraryOverlayView(
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
+            setOnClickListener { closeExpandedFolder() }
         }
         expandedScrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_ALWAYS
+            isFillViewport = true
             addView(
                 expandedGridContainer,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
@@ -700,8 +703,7 @@ class AppLibraryOverlayView(
         // Never claim a fresh launcher stream on the exposed side of a closing page.
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && ev.x < gridLayer.translationX) return false
         if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
-            (expandedLayer.running ||
-             (searchMotion.running && !isSearchMode) ||
+            ((searchMotion.running && !isSearchMode) ||
              (menuMotion.running && !isContextMenuOpen))) return true
         return super.dispatchTouchEvent(ev)
     }
@@ -756,7 +758,7 @@ class AppLibraryOverlayView(
                     return@post
                 }
                 val count = loaded.map { it.packageName }.distinct().size
-                capsuleHint.text = "App 资源库 · $count"
+                capsuleHint.text = "App 资源库"
                 searchCapsuleGlass.contentDescription = "共 $count 个应用，点击搜索，长按刷新"
                 allApps = loaded
                 pods = builtPods
@@ -800,7 +802,7 @@ class AppLibraryOverlayView(
         gridLayer.scaleX = 1f
         gridLayer.scaleY = 1f
         gridLayer.alpha = 1f
-        if (expandedLayer.visibility == View.VISIBLE) expandedLayer.reset()
+        if (expandedLayer.visibility == View.VISIBLE || expandedLayer.running) expandedLayer.reset()
         if (searchLayer.visibility != View.VISIBLE && contextMenuLayer.visibility != View.VISIBLE &&
             !searchMotion.running && !menuMotion.running) {
             podScrollView.scrollTo(0, 0)
@@ -1036,6 +1038,7 @@ class AppLibraryOverlayView(
         boundFolder = null
         if (!isExpandedOpen && !expandedLayer.running) {
             expandedIcons.clear()
+            expandedLabels.clear()
             expandedGridContainer.removeAllViews()
         }
         podGridContainer.removeAllViews()
@@ -1102,8 +1105,16 @@ class AppLibraryOverlayView(
     }
 
     private fun openExpandedFolder(pod: AppCategoryPod, anchorPodView: AppLibraryPodView) {
-        if (!anchorPodView.isAttachedToWindow || isInSubMode() || expandedLayer.running || searchMotion.running) return
+        if (!anchorPodView.isAttachedToWindow || isInSubMode() || searchMotion.running) return
         cancelPullDownImmediate()
+        if (boundFolder === pod && expandedLayer.isClosingFrom(anchorPodView)) {
+            isExpandedOpen = true
+            expandedLayer.reopen()
+            return
+        }
+        if (expandedLayer.running) {
+            expandedLayer.reset()
+        }
         isExpandedOpen = true
         expandedScrollView.scrollTo(0, 0)
         // Keep only the most recent folder. Removing every row during the final
@@ -1112,13 +1123,14 @@ class AppLibraryOverlayView(
             bindFolder(pod)
             boundFolder = pod
         }
-        expandedLayer.open(anchorPodView, expandedIcons)
+        expandedLayer.open(anchorPodView, expandedTitleView, expandedScrollView, expandedIcons, expandedLabels)
     }
 
     private fun bindFolder(pod: AppCategoryPod) {
         expandedTitleView.text = pod.title
         expandedGridContainer.removeAllViews()
         expandedIcons.clear()
+        expandedLabels.clear()
         val cols = 4
         val screenW = width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val contentW = screenW - IosStyleUtils.dp(context, 44f)
@@ -1129,6 +1141,8 @@ class AppLibraryOverlayView(
         while (idx < pod.apps.size) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
+                clipChildren = false
+                clipToPadding = false
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1140,6 +1154,8 @@ class AppLibraryOverlayView(
                 val cell = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
+                    clipChildren = false
+                    clipToPadding = false
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 }
                 if (idx < pod.apps.size) {
@@ -1181,6 +1197,7 @@ class AppLibraryOverlayView(
                         }
                     }
                     expandedIcons.add(iconView)
+                    expandedLabels.add(labelView)
                     cell.addView(iconView)
                     cell.addView(labelView)
                 }
@@ -1194,14 +1211,15 @@ class AppLibraryOverlayView(
     private fun closeExpandedFolder() {
         if (!isExpandedOpen) return
         isExpandedOpen = false
-        expandedLayer.close(expandedScrollView.scrollY == 0)
+        expandedLayer.close()
     }
 
     private fun enterSearchMode(
         showKeyboard: Boolean,
         handoff: LibraryMotion.PullDownVisuals? = null
     ) {
-        if (isInSubMode() || expandedLayer.running) return
+        if (isInSubMode()) return
+        if (expandedLayer.running) expandedLayer.reset()
         isSearchMode = true
         val session = ++searchSessionId
         cancelPendingShowIme()

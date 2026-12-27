@@ -30,12 +30,130 @@ fun main() {
     check(m.reverses(0f, -80f, 5f, 12))
     check(m.reverses(1f, 80f, 5f, 12))
     check(!m.reverses(1f, -80f, 5f, 12))
-    check(m.folderDuration(0f, 1f) == 260L && m.folderDuration(.5f, 0f) == 130L)
-    check(m.folderDuration(0f, 0f) == 0L)
+    check(m.folderOpen.bounce == 0f && m.folderClose.bounce == 0f)
+    check(m.folderOpen.damping == 1f && m.folderClose.damping == 1f)
     for (i in 0..100) {
         val t = i / 100f
         check(abs(m.lerp(622f, 108f, t) - m.lerp(108f, 622f, 1f - t)) < .001f)
         check(abs(m.lerp(60f, 160f, t) - (60 + i)) < .001f)
+    }
+
+    // Per-icon shared-element folder zoom: large icons, 2x2 mini icons, overflow icons.
+    for (i in 0..100) {
+        val t = i / 100f
+        // Large icon: subtle size change + direct flight
+        val big = m.folderIconPose(180f, 340f, 150f, 160f, 480f, 168f, t)
+        val bigRev = m.folderIconPose(160f, 480f, 168f, 180f, 340f, 150f, 1f - t)
+        check(abs(big.centerX - bigRev.centerX) < 1e-3f)
+        check(abs(big.centerY - bigRev.centerY) < 1e-3f)
+        check(abs(big.size - bigRev.size) < 1e-3f)
+        // Mini 2x2 icon: independent scale-up from mini size (64px) to expanded icon size (168px)
+        val mini = m.folderIconPose(410f, 520f, 64f, 680f, 480f, 168f, t)
+        check(mini.size in 63.99f..168.01f)
+        if (i == 0) check(abs(mini.size - 64f) < 1e-3f)
+        if (i == 100) check(abs(mini.size - 168f) < 1e-3f)
+    }
+
+    // Background App Library grid depth scale (1.0 -> 0.89) & early fade (first ~54%).
+    check(m.folderGridScale(0f) == 1f && abs(m.folderGridScale(1f) - m.folderGridMinScale) < 1e-5f)
+    check(m.folderGridAlpha(0f) == 1f && m.folderGridAlpha(0.55f) == 0f && m.folderGridAlpha(1f) == 0f)
+    check(m.folderGridAlpha(0.25f) in 0.4f..0.7f)
+    check(m.folderBackdropAlpha(0f) == 0f && m.folderBackdropAlpha(1f) == 1f)
+    var prevGridScale = 2f
+    var prevGridAlpha = 2f
+    for (i in 0..100) {
+        val t = i / 100f
+        val gs = m.folderGridScale(t)
+        val ga = m.folderGridAlpha(t)
+        check(gs <= prevGridScale + 1e-6f && gs in m.folderGridMinScale..1f)
+        check(ga <= prevGridAlpha + 1e-6f && ga in 0f..1f)
+        prevGridScale = gs
+        prevGridAlpha = ga
+    }
+
+    // Staggered opacity choreography: icon labels, category title, overflow icons.
+    check(m.folderLabelAlpha(0f, false) == 0f && m.folderLabelAlpha(0.38f, false) == 0f)
+    check(m.folderLabelAlpha(0.60f, false) in 0.3f..0.6f)
+    check(m.folderLabelAlpha(0.85f, false) == 1f && m.folderLabelAlpha(1f, false) == 1f)
+    // On close, icon labels fade out first (1.0 -> 0.65).
+    check(m.folderLabelAlpha(1f, true) == 1f)
+    check(m.folderLabelAlpha(0.82f, true) in 0.3f..0.7f)
+    check(m.folderLabelAlpha(0.65f, true) == 0f && m.folderLabelAlpha(0f, true) == 0f)
+
+    // Category title: fades in & rises/scales during mid-to-late open (0.25 -> 0.85), fades out early on close (1.0 -> 0.55).
+    check(m.folderTitleAlpha(0.25f, false) == 0f && m.folderTitleAlpha(0.85f, false) == 1f)
+    check(m.folderTitleAlpha(1f, true) == 1f && m.folderTitleAlpha(0.55f, true) == 0f)
+    check(m.folderTitleScale(0f) < 1f && m.folderTitleScale(1f) == 1f)
+    check(m.folderTitleTranslationY(0f, 48f) == 48f && m.folderTitleTranslationY(1f, 48f) == 0f)
+
+    // Overflow icons: ramp quickly on open (0.05 -> 0.42), fade out early on close (0.85 -> 0.25).
+    check(m.folderOverflowAlpha(0f, false) == 0f && m.folderOverflowAlpha(0.05f, false) == 0f)
+    check(m.folderOverflowAlpha(0.235f, false) in 0.4f..0.6f)
+    check(m.folderOverflowAlpha(0.42f, false) == 1f)
+    check(m.folderOverflowAlpha(1f, true) == 1f && m.folderOverflowAlpha(0.25f, true) == 0f)
+
+    // Mid-flight reversal continuity for staged alphas (zero alpha jump when reversing at any t).
+    for (revT in listOf(0.15f, 0.35f, 0.50f, 0.72f, 0.90f)) {
+        val lblOpen = m.folderLabelAlpha(revT, false)
+        val lblRevClose = m.folderLabelAlpha(revT, true, anchorT = revT, anchorAlpha = lblOpen)
+        check(abs(lblOpen - lblRevClose) < 1e-5f)
+        check(m.folderLabelAlpha(0f, true, anchorT = revT, anchorAlpha = lblOpen) == 0f)
+
+        val ttlOpen = m.folderTitleAlpha(revT, false)
+        val ttlRevClose = m.folderTitleAlpha(revT, true, anchorT = revT, anchorAlpha = ttlOpen)
+        check(abs(ttlOpen - ttlRevClose) < 1e-5f)
+        check(m.folderTitleAlpha(0f, true, anchorT = revT, anchorAlpha = ttlOpen) == 0f)
+
+        val ovfOpen = m.folderOverflowAlpha(revT, false)
+        val ovfRevClose = m.folderOverflowAlpha(revT, true, anchorT = revT, anchorAlpha = ovfOpen)
+        check(abs(ovfOpen - ovfRevClose) < 1e-5f)
+        check(m.folderOverflowAlpha(0f, true, anchorT = revT, anchorAlpha = ovfOpen) == 0f)
+
+        // Reverse from close back to open at revT
+        val lblClose = m.folderLabelAlpha(revT, true)
+        val lblRevOpen = m.folderLabelAlpha(revT, false, anchorT = revT, anchorAlpha = lblClose)
+        check(abs(lblClose - lblRevOpen) < 1e-5f)
+        check(m.folderLabelAlpha(1f, false, anchorT = revT, anchorAlpha = lblClose) == 1f)
+    }
+
+    // Critically damped folder springs: monotonic zero-wobble open/close, ~340ms visual settle, continuous reversal.
+    for (fps in listOf(60, 90, 120, 144)) {
+        val openTrack = HeaderTrack(0f)
+        openTrack.spring = m.folderOpen
+        openTrack.target = 1f
+        var prev = -1f
+        var visualSettleMs = -1
+        for (frame in 1..(fps * 2)) {
+            openTrack.advance(1f / fps)
+            check(openTrack.value >= prev - 1e-6f && openTrack.value <= 1f + 1e-6f)
+            prev = openTrack.value
+            if (visualSettleMs < 0 && openTrack.value >= 0.985f) {
+                visualSettleMs = frame * 1000 / fps
+            }
+        }
+        check(openTrack.settled && openTrack.value == 1f)
+        check(visualSettleMs in 260..390)
+
+        // Mid-flight open -> close -> reopen reversal preserves exact position & velocity with zero NaN/wobble.
+        val rev = HeaderTrack(0f)
+        rev.spring = m.folderOpen
+        rev.target = 1f
+        repeat(fps / 10) { rev.advance(1f / fps) } // ~100ms mid-open
+        val midPos = rev.value
+        val midVel = rev.velocity
+        check(midPos in 0.45f..0.75f && midVel > 0f)
+        rev.spring = m.folderClose
+        rev.target = 0f
+        check(rev.value == midPos && rev.velocity == midVel)
+        repeat(fps / 10) { rev.advance(1f / fps) } // ~100ms mid-close
+        val midClosePos = rev.value
+        val midCloseVel = rev.velocity
+        check(midClosePos < midPos && midCloseVel < 0f)
+        rev.spring = m.folderOpen
+        rev.target = 1f
+        check(rev.value == midClosePos && rev.velocity == midCloseVel)
+        repeat(fps * 2) { rev.advance(1f / fps); check(rev.value.isFinite() && rev.value in 0f..1f) }
+        check(rev.settled && rev.value == 1f)
     }
     val pixels = IntArray(100 * 100)
     check(IconBounds.find(pixels, 100) == null)
@@ -47,7 +165,7 @@ fun main() {
         check(abs(box.width * box.scale - 100f) < .001f)
         check(box.height == 50)
     }
-    println("Passed: repeated swipes, reversal threshold, linear folder geometry, alpha bounds.")
+    println("Passed: repeated swipes, reversal threshold, per-icon spring folder zoom & reversal, alpha bounds.")
     check(m.drag(.43f, 0f, 1080) == .43f)
     check(m.drag(0f, -540f, 1080) == .5f)
     check(m.drag(1f, 540f, 1080) == .5f)
