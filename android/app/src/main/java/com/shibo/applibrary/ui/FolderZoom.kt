@@ -3,8 +3,13 @@ package com.shibo.applibrary.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -47,6 +53,11 @@ internal class FolderZoom(
     private val scrollViewport = Rect()
     private val mask = Path()
     private val titleRisePx = IosStyleUtils.dpF(context, 16f)
+    private val maxGridBlurPx = IosStyleUtils.dpF(context, 14f)
+    private var appliedGridBlurPx = -1f
+    private val veilPaint = Paint()
+    private val sheenPaint = Paint()
+    private var veilGradientH = -1
 
     private var pod: AppLibraryPodView? = null
     private var titleView: TextView? = null
@@ -240,6 +251,21 @@ internal class FolderZoom(
         }
     }
 
+    private fun applyGridBlur(radiusPx: Float) {
+        val clamped = if (radiusPx >= 0.5f) radiusPx else 0f
+        if (abs(clamped - appliedGridBlurPx) < 0.45f && (clamped > 0f) == (appliedGridBlurPx > 0f)) return
+        appliedGridBlurPx = clamped
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                grid.setRenderEffect(
+                    if (clamped >= 0.5f) {
+                        RenderEffect.createBlurEffect(clamped, clamped, Shader.TileMode.CLAMP)
+                    } else null
+                )
+            }
+        }
+    }
+
     private fun onOpened() {
         fraction = 1f
         closing = false
@@ -249,6 +275,7 @@ internal class FolderZoom(
         lastLabelAlpha = 1f
         lastOverflowAlpha = 1f
 
+        applyGridBlur(0f)
         grid.alpha = 0f
         grid.scaleX = LibraryMotion.folderGridMinScale
         grid.scaleY = LibraryMotion.folderGridMinScale
@@ -279,6 +306,7 @@ internal class FolderZoom(
         isClickable = false
         fraction = 0f
 
+        applyGridBlur(0f)
         grid.alpha = 1f
         grid.scaleX = 1f
         grid.scaleY = 1f
@@ -321,6 +349,7 @@ internal class FolderZoom(
         grid.scaleX = gridScale
         grid.scaleY = gridScale
         grid.alpha = gridAlpha
+        applyGridBlur(LibraryMotion.folderGridBlurRadiusPx(t, maxGridBlurPx))
 
         val settledOpen = !motion.running && !closing && t >= 0.999f
         val inFlight = !settledOpen && t > 0.001f
@@ -400,9 +429,34 @@ internal class FolderZoom(
 
     override fun dispatchDraw(canvas: Canvas) {
         val t = fraction.coerceIn(0f, 1f)
-        val bgAlpha = (92f * LibraryMotion.folderBackdropAlpha(t)).roundToInt().coerceIn(0, 255)
-        if (bgAlpha > 0) {
-            canvas.drawColor(Color.argb(bgAlpha, 8, 10, 18))
+        val veilFactor = LibraryMotion.folderBackdropAlpha(t)
+        if (veilFactor > 0.002f && height > 0) {
+            // Luminous iOS 27 wallpaper-preserving frosted glass veil (keeps warm/bright
+            // wallpaper tones glowing behind the 4-column icons while stabilizing white labels).
+            if (veilGradientH != height) {
+                veilGradientH = height
+                veilPaint.shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    intArrayOf(
+                        Color.argb(46, 16, 18, 26),
+                        Color.argb(28, 22, 24, 34),
+                        Color.argb(52, 12, 14, 22)
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                sheenPaint.shader = LinearGradient(
+                    0f, 0f, 0f, height * 0.42f,
+                    Color.argb(20, 255, 255, 255),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            val alphaInt = (255f * veilFactor).roundToInt().coerceIn(0, 255)
+            veilPaint.alpha = alphaInt
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veilPaint)
+            sheenPaint.alpha = alphaInt
+            canvas.drawRect(0f, 0f, width.toFloat(), height * 0.42f, sheenPaint)
         }
 
         super.dispatchDraw(canvas)

@@ -20,10 +20,18 @@ class IosAlphabetIndexView(
     private var lastSelectedIndex = -1
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(215, 255, 255, 255)
-        textSize = IosStyleUtils.dpF(context, 10.5f)
+        color = Color.argb(220, 255, 255, 255)
+        textSize = IosStyleUtils.dpF(context, 10.2f)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         textAlign = Paint.Align.CENTER
+        setShadowLayer(3f, 0f, 1f, Color.argb(110, 0, 0, 0))
+    }
+    private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = IosStyleUtils.dpF(context, 12f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+        setShadowLayer(5f, 0f, 1f, Color.argb(150, 0, 0, 0))
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -38,7 +46,8 @@ class IosAlphabetIndexView(
 
         for (i in letters.indices) {
             val cy = topPad + step * (i + 0.5f)
-            canvas.drawText(letters[i].toString(), cx, cy + baselineOffset, textPaint)
+            val paint = if (i == lastSelectedIndex) activePaint else textPaint
+            canvas.drawText(letters[i].toString(), cx, cy + baselineOffset, paint)
         }
     }
 
@@ -53,11 +62,15 @@ class IosAlphabetIndexView(
                     lastSelectedIndex = idx
                     IosStyleUtils.performIndexTickHaptic(this)
                     onLetterSelected(letters[idx])
+                    invalidate()
                 }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                lastSelectedIndex = -1
+                if (lastSelectedIndex != -1) {
+                    lastSelectedIndex = -1
+                    invalidate()
+                }
                 return true
             }
         }

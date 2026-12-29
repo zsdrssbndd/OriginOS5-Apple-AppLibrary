@@ -39,16 +39,17 @@ class AppLibraryPodView(
 
         glassPodBox = LiquidGlassFrameLayout(
             context = context,
-            cornerRadiusDp = (podSizePx * .216f / resources.displayMetrics.density).coerceIn(26f, 42f),
-            refractionHeightDp = 17f,
-            refractionAmountDp = 21f,
-            chromaticAberration = 0.235f,
-            tintAlpha = 0.185f
+            cornerRadiusDp = (podSizePx * .232f / resources.displayMetrics.density).coerceIn(28f, 44f),
+            refractionHeightDp = 18f,
+            refractionAmountDp = 24f,
+            chromaticAberration = 0.28f,
+            tintAlpha = 0.14f,
+            glassStyle = LiquidGlassStyle.POD
         ).apply {
             layoutParams = LayoutParams(podSizePx, podSizePx)
             clipChildren = false
             clipToPadding = false
-            IosStyleUtils.attachPressBounce(this, 0.967f)
+            IosStyleUtils.attachPressBounce(this, 0.964f)
             setOnClickListener {
                 if (pod.apps.isNotEmpty()) {
                     IosStyleUtils.performTapHaptic(this)
@@ -57,8 +58,8 @@ class AppLibraryPodView(
             }
         }
 
-        val innerPad = (podSizePx * .096f).roundToInt()
-        val cellGap = (podSizePx * .078f).roundToInt()
+        val innerPad = (podSizePx * .092f).roundToInt()
+        val cellGap = (podSizePx * .074f).roundToInt()
         val cellSize = ((podSizePx - innerPad * 2 - cellGap) / 2f).toInt().coerceAtLeast(1)
 
         val slots = arrayOf(
@@ -139,9 +140,9 @@ class AppLibraryPodView(
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setShadowLayer(5f, 0f, 1.5f, Color.argb(135, 0, 0, 0))
+            setShadowLayer(6f, 0f, 1.5f, Color.argb(145, 0, 0, 0))
             layoutParams = LayoutParams(podSizePx, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = IosStyleUtils.dp(context, 5f)
+                topMargin = IosStyleUtils.dp(context, 6f)
             }
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)

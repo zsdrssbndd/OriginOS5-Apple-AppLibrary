@@ -60,3 +60,22 @@ float2 customGlassChromaticVector(float2 displacement, float2 point, float2 half
     return displacement * crossTerm;
 }
 """
+
+/**
+ * Recovered QuartzCore Metal AIR pre-face maximum-luma transform and saturation helpers
+ * from Glasmio v0.1.7 (docs/native-materials.md, Apache-2.0):
+ *   Y = dot(C, [0.2126, 0.7152, 0.0722])
+ *   gain = clamp(1 - Y * (1 - maxLuma), 0, 1)
+ *   adjusted = mix(vec3(gain * Y), gain * C, 1 + 0.3 * (1 - gain))
+ */
+internal const val NativeGlassMaterialFunctions = """
+float3 nativeGlassMaxLumaAdjust(float3 rgb, float maxLuma) {
+    float y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    float gain = clamp(1.0 - y * (1.0 - maxLuma), 0.0, 1.0);
+    return mix(float3(gain * y), gain * rgb, 1.0 + 0.3 * (1.0 - gain));
+}
+float3 nativeGlassSaturate(float3 rgb, float saturation) {
+    float y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    return mix(float3(y), rgb, saturation);
+}
+"""

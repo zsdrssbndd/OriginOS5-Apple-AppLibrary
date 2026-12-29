@@ -2,9 +2,23 @@
 
 适用于 iQOO 9、OriginOS 5 和 Android 15。模块基于 libxposed API 101，保留系统桌面 `com.bbk.launcher2`。在最后一屏继续向左滑动进入资源库，向右滑动返回。
 
+## v1.6.0 · iOS 27 Liquid Glass UI 与动效
+
+**[前往 v1.6.0 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.6.0)** · **[直接下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/main/dist/AppleAppLibrary-LSPosed.apk)**　版本码 14 · 包名 `com.shibo.applibrary`
+
+- **Glasmio v0.1.7 原生材质光学方程**：基于纯原生 Android View + AGSL `RuntimeShader` + 硬件 `RenderEffect`（零 Compose 运行时注入），接入 Glasmio v0.1.7 还原的 QuartzCore `maxLuma` 亮度/色度保持变换、外折射边缘混合、饱和度增强与 360° 玻璃倒角及对角菲涅尔高光边。
+- **悬浮搜索胶囊实时滚过折射**：分类网格支持直接从悬浮搜索胶囊下方滚过并柔和融入状态栏顶部淡出区；内置零帧分配离屏采样器（`LiveGlassStripCapture`），仅在图标经过胶囊后方时捕捉局部模糊切片并送入 AGSL 凸透镜折射与色散着色器，静止与横向滑页时零 CPU 额外开销。
+- **通透液态玻璃分类卡片**：升级连续大圆角与内部留白比例，采用通透高光玻璃材质取代灰暗底色，搭配微弹性按压反馈与跟随手指的高光晕散，在亮色/浅色壁纸下同样清晰立体。
+- **透光壁纸自适应展开文件夹背景**：完整保留 v1.5.6 逐图标共享元素飞入飞出、临界阻尼可逆弹簧与景深缩放，将展开背景升级为保留壁纸色彩层次的透光磨砂纱幕，并补充退场网格柔和景深模糊。
+- **实时模糊进出搜索转场与精修 A–Z 列表**：进入/退出搜索及顶部下拉预过渡时，分类网格通过硬件 `RenderEffect` 实时平滑模糊/去模糊（静止自动清除零 GPU 占用）；搜索胶囊以零重排（layout-free）方式向左平滑收窄并浮现简洁白色无边框「取消」按钮；同步优化 A–Z 列表分隔线、字母索引条、长按液态玻璃菜单与模块内 `PreviewActivity` 预览体验。
+
+可从同签名旧版直接覆盖安装（无需先卸载，**只需重启系统桌面，无需重启手机**）。更新前请确认临时 Root 与 LSPosed 正常运行，核对系统桌面 `com.bbk.launcher2` 与模块自身 `com.shibo.applibrary` 作用域后，在模块内点击「刷新并重启 OriginOS 桌面生效」。
+
+SHA-256: `d8b379cd73b20ce68a197d66a4b4b9a95a72af22d736199b62c258f8e6c08fee`
+
 ## v1.5.6 · 逐图标文件夹缩放动画与顶部搜索栏精简
 
-**[前往 v1.5.6 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.6)** · **[直接下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/main/dist/AppleAppLibrary-LSPosed.apk)**　版本码 13 · 包名 `com.shibo.applibrary`
+**[前往 v1.5.6 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.5.6)**　版本码 13 · 包名 `com.shibo.applibrary`
 
 - **逐图标共享元素文件夹展开与收回动画**：展开或关闭分类文件夹时，不再整体缩放单个方框；卡片内前 3 个大图标与右下角 2×2 小图标组各自独立从原位缩放飞入 4 列网格对应槽位，超出预览的图标从 2×2 区域中心柔和缩放显隐；展开期间隐藏源卡片对应预览图标，杜绝重影，并使用无边框全屏暗色磨砂背景；列表向下滚动后关闭仍保持当前可见图标直接飞回而不跳回首行。
 - **背景分类网格景深缩放与淡出**：展开文件夹时，背景 App 资源库网格与搜索胶囊整体平滑向景深缩小（`1.0 -> 0.89`）并在前半程干净淡出；关闭时完全对称地放大回归至 `1.0` 与原透明度。

@@ -305,5 +305,70 @@ fun main() {
     check(m.searchGridShift(0f, 0f, 72f) == 0f)
     check(m.searchGridScale(0f, 1f) == 1f)
     check(m.searchGridAlpha(0f, 1f) == 1f)
-    println("Motion checks passed: 4 widths, 4 refresh rates, 4 spring profiles, drag/reversal/cancel, top pull-down-to-search & handoff.")
+
+    // 5. iOS 27 Real-time RenderEffect blur-out / blur-in search transition & pull-down pre-blur handoff
+    val maxSearchBlur = 96f
+    val maxPreviewBlur = 30f
+    check(m.pullDownBlurRadiusPx(0f, maxPreviewBlur) == 0f)
+    check(abs(m.pullDownBlurRadiusPx(1f, maxPreviewBlur) - maxPreviewBlur) < 1e-4f)
+    check(m.searchBlurRadiusPx(0f, 0f, maxSearchBlur) == 0f)
+    check(abs(m.searchBlurRadiusPx(1f, 0f, maxSearchBlur) - maxSearchBlur) < 1e-4f)
+    // Seamless handoff: pull-down pre-blur at release matches searchBlurRadiusPx(t = 0) with zero jump.
+    val handoffBlur = m.pullDownBlurRadiusPx(midV.readiness, maxPreviewBlur)
+    check(handoffBlur > 0f && handoffBlur <= maxPreviewBlur)
+    check(abs(m.searchBlurRadiusPx(0f, handoffBlur, maxSearchBlur) - handoffBlur) < 1e-4f)
+    check(abs(m.searchBlurRadiusPx(1f, handoffBlur, maxSearchBlur) - maxSearchBlur) < 1e-4f)
+    var prevSearchBlur = -1f
+    var prevInset = -1f
+    var prevCancelAlpha = -1f
+    for (i in 0..100) {
+        val t = i / 100f
+        val b = m.searchBlurRadiusPx(t, 0f, maxSearchBlur)
+        check(b >= prevSearchBlur - 1e-5f && b in 0f..maxSearchBlur + 1e-4f)
+        prevSearchBlur = b
+
+        val inset = m.searchCapsuleInsetRightPx(t, 168f)
+        check(inset >= prevInset - 1e-5f && inset in 0f..168.01f)
+        prevInset = inset
+
+        val ca = m.searchCancelAlpha(t)
+        check(ca >= prevCancelAlpha - 1e-5f && ca in 0f..1f)
+        prevCancelAlpha = ca
+    }
+    check(m.searchCapsuleInsetRightPx(0f, 168f) == 0f && abs(m.searchCapsuleInsetRightPx(1f, 168f) - 168f) < 1e-4f)
+    check(m.searchCancelAlpha(0f) == 0f && m.searchCancelAlpha(1f) == 1f)
+    check(abs(m.searchCancelSlidePx(0f, 66f) - 66f) < 1e-4f && m.searchCancelSlidePx(1f, 66f) == 0f)
+
+    // Folder background grid depth blur: 0 at rest, active mid-flight, clears to 0 once grid is fully faded.
+    check(m.folderGridBlurRadiusPx(0f, 42f) == 0f)
+    check(m.folderGridBlurRadiusPx(0.30f, 42f) > 10f)
+    check(m.folderGridBlurRadiusPx(0.60f, 42f) == 0f && m.folderGridBlurRadiusPx(1f, 42f) == 0f)
+
+    // Scroll-under top status-bar frost veil monotonicity.
+    check(m.scrollUnderTopVeilAlpha(0, 108f) == 0f && m.scrollUnderTopVeilAlpha(-10, 108f) == 0f)
+    check(m.scrollUnderTopVeilAlpha(54, 108f) in 0.45f..0.55f)
+    check(m.scrollUnderTopVeilAlpha(108, 108f) == 1f && m.scrollUnderTopVeilAlpha(500, 108f) == 1f)
+
+    // 6. Glasmio v0.1.7 recovered QuartzCore maxLuma + chroma-preserving attenuation checks
+    // Regular light (maxLuma = 1f) preserves pure white & all colors identically.
+    check(abs(m.glassMaxLumaGain(1f, 1f) - 1f) < 1e-5f)
+    val whiteId = m.applyMaxLumaChroma(1f, 1f, 1f, 1f)
+    check(abs(whiteId.r - 1f) < 1e-4f && abs(whiteId.g - 1f) < 1e-4f && abs(whiteId.b - 1f) < 1e-4f)
+    // Search pill (maxLuma = 0.72f) and dark recipes (0.6f, 0.35f) cap pure white at exact maxLuma.
+    for (ml in listOf(0.72f, 0.60f, 0.35f)) {
+        val capped = m.applyMaxLumaChroma(1f, 1f, 1f, ml)
+        check(abs(capped.r - ml) < 1e-4f && abs(capped.g - ml) < 1e-4f && abs(capped.b - ml) < 1e-4f)
+        val black = m.applyMaxLumaChroma(0f, 0f, 0f, ml)
+        check(black.r == 0f && black.g == 0f && black.b == 0f)
+    }
+    // Bright green icon (FaceTime-like) passing behind floating search pill keeps vivid green chroma while attenuating luma.
+    val greenIn = Triple(0.15f, 0.88f, 0.32f)
+    val greenY = m.glassLuminance(greenIn.first, greenIn.second, greenIn.third)
+    val greenGain = m.glassMaxLumaGain(greenY, 0.72f)
+    check(greenGain in 0.75f..0.85f && m.glassMaxLumaChromaBoost(greenGain) > 1.04f)
+    val greenOut = m.applyMaxLumaChroma(greenIn.first, greenIn.second, greenIn.third, 0.72f)
+    val greenOutY = m.glassLuminance(greenOut.r, greenOut.g, greenOut.b)
+    check(greenOutY < greenY && greenOut.g > greenOut.r * 3f && greenOut.g > greenOut.b * 2f)
+
+    println("Motion checks passed: 4 widths, 4 refresh rates, 4 spring profiles, drag/reversal/cancel, top pull-down-to-search, iOS 27 blur-out/blur-in & Glasmio v0.1.7 maxLuma optics.")
 }

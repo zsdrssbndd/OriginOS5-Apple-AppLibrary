@@ -15,8 +15,8 @@ android {
         applicationId = "com.shibo.applibrary"
         minSdk = 33
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.5.6"
+        versionCode = 14
+        versionName = "1.6.0"
     }
 
     buildTypes {

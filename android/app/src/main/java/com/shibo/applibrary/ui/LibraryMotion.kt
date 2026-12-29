@@ -284,5 +284,75 @@ internal object LibraryMotion {
         lerp(startScale, endScale, t.coerceIn(0f, 1f))
 
     fun searchGridAlpha(t: Float, startAlpha: Float): Float =
-        startAlpha * (1f - smooth(t.coerceIn(0f, 1f) * 1.65f))
+        startAlpha * (1f - smooth(t.coerceIn(0f, 1f) * 1.45f))
+
+    // iOS 27 real-time RenderEffect blur-out / blur-in search transition curves.
+    // Pull-down begins a gentle follow-finger pre-blur so the handoff into search has zero jump.
+    fun pullDownBlurRadiusPx(readiness: Float, maxPreviewBlurPx: Float): Float {
+        if (maxPreviewBlurPx <= 0f) return 0f
+        return maxPreviewBlurPx * smooth(readiness.coerceIn(0f, 1f))
+    }
+
+    // Smoothly ramps blur radius from startBlurPx up to maxBlurPx as search opens (t: 0 -> 1),
+    // and unblurs smoothly back to 0 when closing (startBlurPx = 0f, t: 1 -> 0).
+    fun searchBlurRadiusPx(t: Float, startBlurPx: Float, maxBlurPx: Float): Float {
+        if (maxBlurPx <= 0f) return 0f
+        val p = t.coerceIn(0f, 1f)
+        if (p <= 0.001f && startBlurPx <= 0.001f) return 0f
+        val start = startBlurPx.coerceIn(0f, maxBlurPx)
+        // Ease in rapidly enough so the pods visibly blur before fading out, and unblur clearly on exit.
+        val curve = smooth((p * 1.18f).coerceIn(0f, 1f))
+        return lerp(start, maxBlurPx, curve)
+    }
+
+    // Gentle depth blur on background pod grid during folder zoom open/close (clears at rest and when fully hidden).
+    fun folderGridBlurRadiusPx(t: Float, maxBlurPx: Float): Float {
+        if (maxBlurPx <= 0f) return 0f
+        val p = t.coerceIn(0f, 1f)
+        if (p <= 0.001f || folderGridAlpha(p) <= 0.001f) return 0f
+        val u = (p / 0.54f).coerceIn(0f, 1f)
+        return maxBlurPx * smooth(u)
+    }
+
+    // Search capsule morph: active pill narrows smoothly from full width (inset = 0 at t = 0)
+    // to narrowed width (inset = cancelSlotWidthPx at t = 1) while borderless white "取消" slides in.
+    fun searchCapsuleInsetRightPx(t: Float, cancelSlotWidthPx: Float): Float =
+        cancelSlotWidthPx.coerceAtLeast(0f) * smooth(t.coerceIn(0f, 1f))
+
+    fun searchCancelAlpha(t: Float): Float =
+        smooth(((t.coerceIn(0f, 1f) - 0.16f) / 0.84f).coerceIn(0f, 1f))
+
+    fun searchCancelSlidePx(t: Float, maxSlidePx: Float): Float =
+        maxSlidePx * (1f - smooth(t.coerceIn(0f, 1f)))
+
+    // Progressive top status-bar frost veil as category pods scroll behind the floating search pill.
+    fun scrollUnderTopVeilAlpha(scrollY: Int, fadeRangePx: Float): Float {
+        if (scrollY <= 0 || fadeRangePx <= 0f) return 0f
+        return smooth((scrollY / fadeRangePx).coerceIn(0f, 1f))
+    }
+
+    // Glasmio v0.1.7 recovered QuartzCore Metal AIR maxLuma + chroma-preserving attenuation math
+    // (mirrors NativeGlassMaterialFunctions in AGSL for deterministic JVM verification).
+    fun glassLuminance(r: Float, g: Float, b: Float): Float =
+        0.2126f * r + 0.7152f * g + 0.0722f * b
+
+    fun glassMaxLumaGain(luma: Float, maxLuma: Float): Float =
+        (1f - luma.coerceIn(0f, 1f) * (1f - maxLuma.coerceIn(0f, 1f))).coerceIn(0f, 1f)
+
+    fun glassMaxLumaChromaBoost(gain: Float): Float =
+        1f + 0.3f * (1f - gain.coerceIn(0f, 1f))
+
+    data class GlassRgb(val r: Float, val g: Float, val b: Float)
+
+    fun applyMaxLumaChroma(r: Float, g: Float, b: Float, maxLuma: Float): GlassRgb {
+        val y = glassLuminance(r, g, b)
+        val gain = glassMaxLumaGain(y, maxLuma)
+        val chroma = glassMaxLumaChromaBoost(gain)
+        val gray = gain * y
+        return GlassRgb(
+            r = (gray + (gain * r - gray) * chroma).coerceIn(0f, 1f),
+            g = (gray + (gain * g - gray) * chroma).coerceIn(0f, 1f),
+            b = (gray + (gain * b - gray) * chroma).coerceIn(0f, 1f)
+        )
+    }
 }

@@ -43,6 +43,23 @@ object IosStyleUtils {
     }
 
     /**
+     * Fixed corner-radius outline matching a Liquid Glass card's exact cornerRadiusDp.
+     */
+    fun applyFixedCornerRadius(view: View, cornerRadiusDp: Float) {
+        val radiusPx = dpF(view.context, cornerRadiusDp)
+        view.clipToOutline = true
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                val w = v.width
+                val h = v.height
+                if (w > 0 && h > 0) {
+                    outline.setRoundRect(0, 0, w, h, minOf(radiusPx, minOf(w, h) * 0.5f))
+                }
+            }
+        }
+    }
+
+    /**
      * Authentic iOS App Library frosted-glass category pod background.
      */
     fun createPodGlassDrawable(context: Context): Drawable {

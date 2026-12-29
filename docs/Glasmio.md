@@ -4,13 +4,13 @@
 
 ## 引入的上游实现
 
-上游为 [NEORUAA/Glasmio 的固定提交](https://github.com/NEORUAA/Glasmio/tree/53cd0dd45f6cd39244bfd060a06a675632c2bcb1)。为保留桌面的 Android View 层级和当前 Kotlin、Android Gradle 插件版本，采用源码接入，未引入 Compose 运行时或示例资源。
+上游为 [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio)（`53cd0dd4` 光学/弹簧源码 + `v0.1.7` `docs/native-materials.md` 还原的 QuartzCore Metal AIR 材质方程）。为保留桌面的 Android View 层级和当前 Kotlin、Android Gradle 插件版本，采用纯原生 Android View + AGSL `RuntimeShader` + 硬件 `RenderEffect` 接入，未引入 Jetpack Compose 运行时或示例资源。
 
-| 上游文件 | 接入方式 |
+| 上游文件 / 规范 | 接入方式 |
 | --- | --- |
-| `NativeGlassRefraction.kt` | 保留原文件。LiquidGlassEngine 在 AGSL 中调用位移、色散方向和七波段采样函数。中间平坦区域只采一次，屏幕坐标同时考虑层级缩放和位移。 |
+| `NativeGlassRefraction.kt` | 保留原折射位移、色散方向与七波段采样函数，并补充 Glasmio v0.1.7 还原的 `maxLuma` 亮度/色度保持变换与饱和度函数。LiquidGlassEngine 在 AGSL 中按“内折射 → 外折射边缘混合 → `maxLuma`/色度校正 → 饱和与光面着色 → 360° 菲涅尔高光边”顺序合成，悬浮搜索胶囊支持滚动实时离屏采样折射。 |
 | `HeaderMotion.kt` | 保留阻尼振子和所用弹簧配置，将 Compose 状态改为普通 Kotlin 字段。GlassSpring 由 Choreographer 按屏幕帧时间推进，并读取系统动画时长缩放。 |
-| `IosNavigationMotion.kt` | 采用 0.235 秒临界阻尼响应和 0.30 背景视差比例。手势方向、取消、接管和速度预测由 LibraryMotion 及桌面控制器处理。 |
+| `IosNavigationMotion.kt` | 采用 0.235 秒临界阻尼响应与 1:1 推挤翻页，手势方向、取消、接管和速度预测由 LibraryMotion 及桌面控制器处理。 |
 
 许可证及改动声明在 [META-INF/glasmio](../android/app/src/main/resources/META-INF/glasmio/) 中，也随 APK 分发。
 

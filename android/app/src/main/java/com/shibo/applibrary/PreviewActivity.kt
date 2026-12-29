@@ -76,6 +76,7 @@ class PreviewActivity : AppCompatActivity() {
             finish()
         }.apply {
             applyConfig(cfg)
+            preparePageBackdrop()
             reloadAppsAsync()
         }
         setContentView(overlayView)
