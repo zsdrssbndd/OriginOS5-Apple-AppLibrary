@@ -1,11 +1,38 @@
 package com.shibo.applibrary.ui
 
-import io.github.neoruaa.glasmio.scaffold.HeaderSpring
 import kotlin.math.abs
+import kotlin.math.sqrt
 
-/** Glasmio IosNavigationMotion.kt (Apache-2.0) adapted to normalized View coordinates. */
+/**
+ * Unified motion choreography, Mochi spring token assignments, category pod geometry,
+ * and optical math helpers shared between Android Views and deterministic JVM checks.
+ */
 internal object LibraryMotion {
-    val navigation = HeaderSpring(.235f, 0f)
+    // Calibrated Q-elastic Mochi spring physics tokens (feice11/mochi-compose)
+    val navigation: MochiSpringSpec = MochiMotionTokens.Page             // 0.42s, damping 1.00 (zero seam gap)
+    val folderOpen: MochiSpringSpec = MochiMotionTokens.Present          // 0.40s, damping 0.72 (Q-elastic overshoot)
+    val folderClose: MochiSpringSpec = MochiMotionTokens.Settle          // 0.28s, damping 1.00 (zero ghosting)
+    val searchOpen: MochiSpringSpec = MochiMotionTokens.Present          // 0.40s, damping 0.72
+    val searchClose: MochiSpringSpec = MochiMotionTokens.Settle          // 0.28s, damping 1.00
+    val menuOpen: MochiSpringSpec = MochiMotionTokens.Pop                // 0.36s, damping 0.64 (lively bubble pop)
+    val menuClose: MochiSpringSpec = MochiMotionTokens.QuickSettle       // 0.16s, damping 1.00
+    val control: MochiSpringSpec = MochiMotionTokens.Control             // 0.34s, damping 0.70
+    val pullDownReturn: MochiSpringSpec = MochiMotionTokens.ElasticRebound   // 0.32s, damping 0.72 (bouncy rebound)
+    val overscrollReturn: MochiSpringSpec = MochiMotionTokens.ElasticRebound // 0.32s, damping 0.72 (bouncy rebound)
+
+    // Sleeker concentric category pod corner geometry (~16.4% of pod width, clamped 24dp-26dp)
+    // Pairs concentrically with innerPad (~8.8%) + innerIconCorner (22.5% of icon size).
+    const val podCornerRatio = 0.164f
+    const val podCornerMinDp = 24f
+    const val podCornerMaxDp = 26f
+    const val podInnerPadRatio = 0.078f
+    const val podCellGapRatio = 0.068f
+    const val iosIconCornerRatio = 0.225f
+
+    fun podCornerRadiusDp(podSizePx: Int, density: Float): Float {
+        if (podSizePx <= 0 || density <= 0f) return podCornerMinDp
+        return (podSizePx * podCornerRatio / density).coerceIn(podCornerMinDp, podCornerMaxDp)
+    }
 
     // A new DOWN on the exposed desktop should immediately start a real launcher stream.
     fun canHandOffToHome(target: Float, progress: Float, x: Float, width: Int, slop: Int): Boolean =
@@ -29,11 +56,6 @@ internal object LibraryMotion {
 
     fun lerp(from: Float, to: Float, t: Float) = from + (to - from) * t
 
-    // Category folder zoom springs: critically damped (bounce = 0f, zero wobble),
-    // ~340ms visual settle matching the iOS App Library folder open & close choreography.
-    val folderOpen = HeaderSpring(.30f, 0f)
-    val folderClose = HeaderSpring(.28f, 0f)
-
     data class FolderIconPose(
         val centerX: Float,
         val centerY: Float,
@@ -41,6 +63,10 @@ internal object LibraryMotion {
         val alpha: Float
     )
 
+    /**
+     * Spatial icon pose keeps `t` unclamped so Mochi's underdamped `Present` spring can express
+     * its subtle organic overshoot on open, while strictly clamping `alpha` and non-negative `size`.
+     */
     fun folderIconPose(
         startCx: Float,
         startCy: Float,
@@ -50,15 +76,12 @@ internal object LibraryMotion {
         endSize: Float,
         t: Float,
         alpha: Float = 1f
-    ): FolderIconPose {
-        val p = t.coerceIn(0f, 1f)
-        return FolderIconPose(
-            centerX = lerp(startCx, endCx, p),
-            centerY = lerp(startCy, endCy, p),
-            size = lerp(startSize, endSize, p),
-            alpha = alpha.coerceIn(0f, 1f)
-        )
-    }
+    ): FolderIconPose = FolderIconPose(
+        centerX = lerp(startCx, endCx, t),
+        centerY = lerp(startCy, endCy, t),
+        size = lerp(startSize, endSize, t).coerceAtLeast(0f),
+        alpha = alpha.coerceIn(0f, 1f)
+    )
 
     // Background App Library grid recedes subtly into depth (1.0 -> 0.89) and fades out cleanly in the first ~54%.
     const val folderGridMinScale = 0.89f
@@ -73,7 +96,7 @@ internal object LibraryMotion {
         return 1f - smooth(u)
     }
 
-    // Fullscreen dark backdrop intensifies smoothly behind the borderless expanded folder.
+    // Fullscreen backdrop intensifies smoothly behind the borderless expanded folder (strictly clamped).
     fun folderBackdropAlpha(t: Float): Float = smooth(t.coerceIn(0f, 1f))
 
     // Staged opacity with continuous mid-flight reversal anchoring (zero alpha jump on direction change).
@@ -149,12 +172,16 @@ internal object LibraryMotion {
         anchorAlpha = anchorAlpha
     )
 
+    /** Spatial title scale preserves subtle Mochi `Present` overshoot above t = 1f. */
     fun folderTitleScale(t: Float): Float {
+        if (t > 1f) return 1f + (t - 1f) * 0.12f
         val u = ((t.coerceIn(0f, 1f) - 0.15f) / 0.85f).coerceIn(0f, 1f)
         return lerp(0.92f, 1f, smooth(u))
     }
 
+    /** Spatial title rise preserves subtle Mochi `Present` overshoot above t = 1f. */
     fun folderTitleTranslationY(t: Float, maxRisePx: Float): Float {
+        if (t > 1f) return -maxRisePx * (t - 1f) * 0.45f
         val u = ((t.coerceIn(0f, 1f) - 0.15f) / 0.85f).coerceIn(0f, 1f)
         return maxRisePx * (1f - smooth(u))
     }
@@ -232,6 +259,13 @@ internal object LibraryMotion {
         return maxShiftPx * (rawDownPx / (rawDownPx + k))
     }
 
+    // Smooth Mochi rubber-band damping for bottom overscroll excess distance.
+    fun overscrollDampedShift(rawExcessPx: Float, maxShiftPx: Float): Float {
+        if (rawExcessPx <= 0f || maxShiftPx <= 0f) return 0f
+        val k = maxShiftPx * 2.1f
+        return maxShiftPx * (rawExcessPx / (rawExcessPx + k))
+    }
+
     fun pullDownReadiness(rawDownPx: Float, thresholdPx: Float): Float {
         if (thresholdPx <= 0f) return 0f
         return (rawDownPx / thresholdPx).coerceIn(0f, 1f)
@@ -274,38 +308,34 @@ internal object LibraryMotion {
     }
 
     // Seamless handoff from pull-down pre-transition into search open (t: 0 -> 1) and clean reverse on close.
+    // Spatial shift & scale keep `t` unclamped for organic Mochi spring overshoot; alpha/blur stay clamped.
     fun searchGridShift(t: Float, startShiftPx: Float, targetEndShiftPx: Float): Float {
-        val clampedT = t.coerceIn(0f, 1f)
         val endShift = maxOf(targetEndShiftPx, startShiftPx + targetEndShiftPx * 0.65f)
-        return lerp(startShiftPx, endShift, clampedT)
+        return lerp(startShiftPx, endShift, t)
     }
 
     fun searchGridScale(t: Float, startScale: Float, endScale: Float = 0.935f): Float =
-        lerp(startScale, endScale, t.coerceIn(0f, 1f))
+        lerp(startScale, endScale, t).coerceAtLeast(0.5f)
 
     fun searchGridAlpha(t: Float, startAlpha: Float): Float =
-        startAlpha * (1f - smooth(t.coerceIn(0f, 1f) * 1.45f))
+        (startAlpha * (1f - smooth(t.coerceIn(0f, 1f) * 1.45f))).coerceIn(0f, 1f)
 
-    // iOS 27 real-time RenderEffect blur-out / blur-in search transition curves.
-    // Pull-down begins a gentle follow-finger pre-blur so the handoff into search has zero jump.
+    // Real-time RenderEffect blur-out / blur-in search transition curves (strictly clamped >= 0).
     fun pullDownBlurRadiusPx(readiness: Float, maxPreviewBlurPx: Float): Float {
         if (maxPreviewBlurPx <= 0f) return 0f
         return maxPreviewBlurPx * smooth(readiness.coerceIn(0f, 1f))
     }
 
-    // Smoothly ramps blur radius from startBlurPx up to maxBlurPx as search opens (t: 0 -> 1),
-    // and unblurs smoothly back to 0 when closing (startBlurPx = 0f, t: 1 -> 0).
     fun searchBlurRadiusPx(t: Float, startBlurPx: Float, maxBlurPx: Float): Float {
         if (maxBlurPx <= 0f) return 0f
         val p = t.coerceIn(0f, 1f)
         if (p <= 0.001f && startBlurPx <= 0.001f) return 0f
         val start = startBlurPx.coerceIn(0f, maxBlurPx)
-        // Ease in rapidly enough so the pods visibly blur before fading out, and unblur clearly on exit.
         val curve = smooth((p * 1.18f).coerceIn(0f, 1f))
         return lerp(start, maxBlurPx, curve)
     }
 
-    // Gentle depth blur on background pod grid during folder zoom open/close (clears at rest and when fully hidden).
+    // Gentle depth blur on background pod grid during folder zoom open/close (clears at rest and when hidden).
     fun folderGridBlurRadiusPx(t: Float, maxBlurPx: Float): Float {
         if (maxBlurPx <= 0f) return 0f
         val p = t.coerceIn(0f, 1f)
@@ -317,13 +347,15 @@ internal object LibraryMotion {
     // Search capsule morph: active pill narrows smoothly from full width (inset = 0 at t = 0)
     // to narrowed width (inset = cancelSlotWidthPx at t = 1) while borderless white "取消" slides in.
     fun searchCapsuleInsetRightPx(t: Float, cancelSlotWidthPx: Float): Float =
-        cancelSlotWidthPx.coerceAtLeast(0f) * smooth(t.coerceIn(0f, 1f))
+        (cancelSlotWidthPx.coerceAtLeast(0f) * smooth(t.coerceIn(0f, 1f))).coerceAtLeast(0f)
 
     fun searchCancelAlpha(t: Float): Float =
         smooth(((t.coerceIn(0f, 1f) - 0.16f) / 0.84f).coerceIn(0f, 1f))
 
-    fun searchCancelSlidePx(t: Float, maxSlidePx: Float): Float =
-        maxSlidePx * (1f - smooth(t.coerceIn(0f, 1f)))
+    fun searchCancelSlidePx(t: Float, maxSlidePx: Float): Float {
+        if (t > 1f) return -maxSlidePx * (t - 1f) * 0.4f
+        return maxSlidePx * (1f - smooth(t.coerceIn(0f, 1f)))
+    }
 
     // Progressive top status-bar frost veil as category pods scroll behind the floating search pill.
     fun scrollUnderTopVeilAlpha(scrollY: Int, fadeRangePx: Float): Float {
@@ -331,28 +363,40 @@ internal object LibraryMotion {
         return smooth((scrollY / fadeRangePx).coerceIn(0f, 1f))
     }
 
-    // Glasmio v0.1.7 recovered QuartzCore Metal AIR maxLuma + chroma-preserving attenuation math
-    // (mirrors NativeGlassMaterialFunctions in AGSL for deterministic JVM verification).
-    fun glassLuminance(r: Float, g: Float, b: Float): Float =
-        0.2126f * r + 0.7152f * g + 0.0722f * b
+    // --- Kyant0/AndroidLiquidGlass deterministic optical math helpers (for JVM verification) ---
 
-    fun glassMaxLumaGain(luma: Float, maxLuma: Float): Float =
-        (1f - luma.coerceIn(0f, 1f) * (1f - maxLuma.coerceIn(0f, 1f))).coerceIn(0f, 1f)
-
-    fun glassMaxLumaChromaBoost(gain: Float): Float =
-        1f + 0.3f * (1f - gain.coerceIn(0f, 1f))
+    /** Exact Kyant0 circleMap(x) = 1.0 - sqrt(1.0 - x * x). */
+    fun kyantCircleMap(x: Float): Float {
+        val c = x.coerceIn(0f, 1f)
+        return 1f - sqrt((1f - c * c).coerceAtLeast(0f))
+    }
 
     data class GlassRgb(val r: Float, val g: Float, val b: Float)
 
-    fun applyMaxLumaChroma(r: Float, g: Float, b: Float, maxLuma: Float): GlassRgb {
-        val y = glassLuminance(r, g, b)
-        val gain = glassMaxLumaGain(y, maxLuma)
-        val chroma = glassMaxLumaChromaBoost(gain)
-        val gray = gain * y
+    /** Exact Kyant0 ColorFilter.kt vibrancy colorControlsColorFilter(brightness, contrast, saturation). */
+    fun applyKyantVibrancy(
+        r: Float,
+        g: Float,
+        b: Float,
+        saturation: Float = 1.5f,
+        contrast: Float = 1f,
+        brightness: Float = 0f
+    ): GlassRgb {
+        val invSat = 1f - saturation
+        val rw = 0.213f * invSat
+        val gw = 0.715f * invSat
+        val bw = 0.072f * invSat
+        val t = 0.5f - contrast * 0.5f + brightness
+        val sr = r * (rw + saturation) + g * gw + b * bw
+        val sg = r * rw + g * (gw + saturation) + b * bw
+        val sb = r * rw + g * gw + b * (bw + saturation)
         return GlassRgb(
-            r = (gray + (gain * r - gray) * chroma).coerceIn(0f, 1f),
-            g = (gray + (gain * g - gray) * chroma).coerceIn(0f, 1f),
-            b = (gray + (gain * b - gray) * chroma).coerceIn(0f, 1f)
+            r = (sr * contrast + t).coerceIn(0f, 1f),
+            g = (sg * contrast + t).coerceIn(0f, 1f),
+            b = (sb * contrast + t).coerceIn(0f, 1f)
         )
     }
+
+    fun glassLuminance(r: Float, g: Float, b: Float): Float =
+        0.2126f * r + 0.7152f * g + 0.0722f * b
 }

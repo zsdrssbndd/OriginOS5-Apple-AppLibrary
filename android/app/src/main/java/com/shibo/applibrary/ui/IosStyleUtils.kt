@@ -11,11 +11,9 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import kotlin.math.roundToInt
-import io.github.neoruaa.glasmio.scaffold.HeaderSprings
 
 object IosStyleUtils {
 
@@ -71,7 +69,7 @@ object IosStyleUtils {
             )
         ).apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(context, 28f)
+            cornerRadius = dpF(context, 25f)
             setStroke(dp(context, 0.75f).coerceAtLeast(1), Color.argb(66, 255, 255, 255))
         }
     }
@@ -106,26 +104,16 @@ object IosStyleUtils {
     }
 
     /**
-     * Authentic iOS 26/27 Liquid Glass spring press-bounce animation on icons/pods.
+     * Mochi Compose press rhythm & elastic spring bounce on icons/pods/controls.
+     * Elements inside scrollable containers wait 90ms before pressing down and replay a 90ms
+     * fast-tap pulse so scrolling never causes spurious card dips.
      */
-    fun attachPressBounce(view: View, pressedScale: Float = 0.90f) {
-        // A single track owns both axes even on rapid repeated taps.
-        val motion = GlassSpring(view, 1f) { scale ->
-            view.scaleX = scale
-            view.scaleY = scale
-            if (view is LiquidGlassFrameLayout) view.invalidate()
-        }
-        view.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> motion.animate(pressedScale, HeaderSprings.interactive)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> motion.animate(1f, HeaderSprings.geometry)
-            }
-            false
-        }
-        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-            override fun onViewDetachedFromWindow(v: View) { motion.snap(1f) }
-        })
+    fun attachPressBounce(
+        view: View,
+        pressedScale: Float = 0.90f,
+        inScrollContainer: Boolean = false
+    ) {
+        MochiPressRhythm.attach(view, pressedScale, inScrollContainer)
     }
 
     fun performTapHaptic(view: View) {

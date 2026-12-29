@@ -1,0 +1,17 @@
+mochi-compose • Copyright 2026 mochi-compose contributors • Apache License 2.0
+https://github.com/feice11/mochi-compose
+
+Ported to pure Kotlin damped-harmonic spring physics and native Android View touch handling
+without Jetpack Compose runtime:
+- MochiMotionTokens.kt & docs/zh_CN/guide/spring-system.md:
+  Exact unit-mass spring token table (stiffness = (2*pi/response)^2):
+  Page (0.42s, 1.00), Present (0.42s, 0.86), Pop (0.36s, 0.78), Control (0.34s, 0.86),
+  Settle (0.28s, 1.00), QuickSettle (0.16s, 1.00), Bounce (0.34s, 0.55),
+  PressDown (0.22s, 0.62), PressRelease (0.38s, 0.62).
+  Velocity-preserving mid-flight retargeting, drag velocity handoff, unclamped spatial spring
+  overshoot, and reduce-motion instant snap.
+- MochiPressRhythm.kt:
+  90ms scroll-container press delay (PressDelayMillis = 90L), scroll/drag cancellation,
+  and 90ms fast-tap elastic press pulse (TapPulseMillis = 90L).
+
+Licensed under the Apache License, Version 2.0 (see META-INF/glasmio/Apache-2.0.txt).

@@ -15,7 +15,10 @@ import android.widget.TextView
 import com.shibo.applibrary.model.AppCategoryPod
 import com.shibo.applibrary.model.AppEntry
 
-/** Proportional icon insets keep a complete two-column grid at different display densities. */
+/**
+ * Category pod card with tighter concentric corner radius (~16.4%, clamped 24dp-26dp),
+ * Kyant0/AndroidLiquidGlass optics, and Mochi scroll-safe 90ms press rhythm + tap pulse.
+ */
 class AppLibraryPodView(
     context: Context,
     private val pod: AppCategoryPod,
@@ -37,19 +40,19 @@ class AppLibraryPodView(
         clipChildren = false
         clipToPadding = false
 
+        // Tighter, sleeker concentric corner proportion (~16.4% of pod width, clamped 24dp-26dp)
+        // matching outerRadius ≈ innerIconRadius + innerPad.
+        val podCornerDp = LibraryMotion.podCornerRadiusDp(podSizePx, resources.displayMetrics.density)
+
         glassPodBox = LiquidGlassFrameLayout(
             context = context,
-            cornerRadiusDp = (podSizePx * .232f / resources.displayMetrics.density).coerceIn(28f, 44f),
-            refractionHeightDp = 18f,
-            refractionAmountDp = 24f,
-            chromaticAberration = 0.28f,
-            tintAlpha = 0.14f,
+            cornerRadiusDp = podCornerDp,
             glassStyle = LiquidGlassStyle.POD
         ).apply {
             layoutParams = LayoutParams(podSizePx, podSizePx)
             clipChildren = false
             clipToPadding = false
-            IosStyleUtils.attachPressBounce(this, 0.964f)
+            IosStyleUtils.attachPressBounce(this, 0.945f, inScrollContainer = true)
             setOnClickListener {
                 if (pod.apps.isNotEmpty()) {
                     IosStyleUtils.performTapHaptic(this)
@@ -58,8 +61,8 @@ class AppLibraryPodView(
             }
         }
 
-        val innerPad = (podSizePx * .092f).roundToInt()
-        val cellGap = (podSizePx * .074f).roundToInt()
+        val innerPad = (podSizePx * LibraryMotion.podInnerPadRatio).roundToInt()
+        val cellGap = (podSizePx * LibraryMotion.podCellGapRatio).roundToInt()
         val cellSize = ((podSizePx - innerPad * 2 - cellGap) / 2f).toInt().coerceAtLeast(1)
 
         val slots = arrayOf(
@@ -95,7 +98,7 @@ class AppLibraryPodView(
                 }
             }
             miniClusterView = miniContainer
-            IosStyleUtils.attachPressBounce(miniContainer, 0.90f)
+            IosStyleUtils.attachPressBounce(miniContainer, 0.90f, inScrollContainer = true)
 
             val miniGap = (cellSize * .08f).roundToInt()
             val miniSize = ((cellSize - miniGap) / 2f).toInt().coerceAtLeast(1)
@@ -112,7 +115,7 @@ class AppLibraryPodView(
                     setImageDrawable(miniApps[m].icon.constantState?.newDrawable(resources)?.mutate() ?: miniApps[m].icon)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     if (iosSquircleIcons) {
-                        IosStyleUtils.applyIosIconShape(this, 0.235f)
+                        IosStyleUtils.applyIosIconShape(this, LibraryMotion.iosIconCornerRatio)
                     }
                 }
                 val mlp = FrameLayout.LayoutParams(miniSize, miniSize).apply {
@@ -162,10 +165,10 @@ class AppLibraryPodView(
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = entry.label
             if (iosSquircleIcons) {
-                IosStyleUtils.applyIosIconShape(this, 0.235f)
+                IosStyleUtils.applyIosIconShape(this, LibraryMotion.iosIconCornerRatio)
             }
             if (!isMini) {
-                IosStyleUtils.attachPressBounce(this, 0.912f)
+                IosStyleUtils.attachPressBounce(this, 0.925f, inScrollContainer = true)
                 setOnClickListener {
                     IosStyleUtils.performTapHaptic(this)
                     onAppClick(entry, this)

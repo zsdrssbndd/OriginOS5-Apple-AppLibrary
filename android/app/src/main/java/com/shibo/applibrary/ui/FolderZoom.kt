@@ -336,8 +336,11 @@ internal class FolderZoom(
     }
 
     private fun render(value: Float) {
+        // Keep raw spring value unclamped for spatial transforms (so Mochi Present's subtle ~1%
+        // overshoot shines), while strictly clamping alpha, blur, and clip outputs.
+        val rawT = value
         val t = value.coerceIn(0f, 1f)
-        fraction = t
+        fraction = rawT
 
         // Background App Library grid depth scale & fade
         val gridScale = LibraryMotion.folderGridScale(t)
@@ -351,8 +354,8 @@ internal class FolderZoom(
         grid.alpha = gridAlpha
         applyGridBlur(LibraryMotion.folderGridBlurRadiusPx(t, maxGridBlurPx))
 
-        val settledOpen = !motion.running && !closing && t >= 0.999f
-        val inFlight = !settledOpen && t > 0.001f
+        val settledOpen = !motion.running && !closing && rawT >= 0.999f
+        val inFlight = !settledOpen && rawT > 0.001f
 
         val titleAlpha = if (settledOpen) 1f else LibraryMotion.folderTitleAlpha(t, closing, titleAnchorT, titleAnchorAlpha)
         val labelAlpha = if (settledOpen) 1f else LibraryMotion.folderLabelAlpha(t, closing, labelAnchorT, labelAnchorAlpha)
@@ -370,11 +373,11 @@ internal class FolderZoom(
             } else {
                 tv.pivotX = 0f
                 tv.pivotY = tv.height * 0.5f
-                val s = LibraryMotion.folderTitleScale(t)
+                val s = LibraryMotion.folderTitleScale(rawT)
                 tv.alpha = titleAlpha
                 tv.scaleX = s
                 tv.scaleY = s
-                tv.translationY = LibraryMotion.folderTitleTranslationY(t, titleRisePx)
+                tv.translationY = LibraryMotion.folderTitleTranslationY(rawT, titleRisePx)
             }
         }
 
@@ -410,10 +413,10 @@ internal class FolderZoom(
                     val pose = LibraryMotion.folderIconPose(
                         tile.start.exactCenterX(), tile.start.exactCenterY(), tile.start.width().toFloat(),
                         tile.end.exactCenterX(), tile.end.exactCenterY(), tile.end.width().toFloat(),
-                        t,
+                        rawT,
                         itemAlpha
                     )
-                    lbl.alpha = labelAlpha * pose.alpha
+                    lbl.alpha = (labelAlpha * pose.alpha).coerceIn(0f, 1f)
                     lbl.translationX = pose.centerX - tile.end.exactCenterX()
                     lbl.translationY = (pose.centerY + pose.size * 0.5f) - tile.end.bottom.toFloat()
                 } else {
@@ -428,10 +431,11 @@ internal class FolderZoom(
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        val t = fraction.coerceIn(0f, 1f)
+        val rawT = fraction
+        val t = rawT.coerceIn(0f, 1f)
         val veilFactor = LibraryMotion.folderBackdropAlpha(t)
         if (veilFactor > 0.002f && height > 0) {
-            // Luminous iOS 27 wallpaper-preserving frosted glass veil (keeps warm/bright
+            // Luminous wallpaper-preserving frosted glass veil (keeps warm/bright
             // wallpaper tones glowing behind the 4-column icons while stabilizing white labels).
             if (veilGradientH != height) {
                 veilGradientH = height
@@ -461,8 +465,8 @@ internal class FolderZoom(
 
         super.dispatchDraw(canvas)
 
-        val settledOpen = !motion.running && !closing && t >= 0.999f
-        if (settledOpen || t <= 0.001f || width == 0) return
+        val settledOpen = !motion.running && !closing && rawT >= 0.999f
+        if (settledOpen || rawT <= 0.001f || width == 0) return
 
         var needsTargetCapture = false
         for (tile in tiles) {
@@ -484,15 +488,15 @@ internal class FolderZoom(
         }
 
         // Draw overflow icons first (emerging from behind the 2x2 mini cluster), then preview icons on top.
-        drawTilePass(canvas, t, previewOnly = false)
-        drawTilePass(canvas, t, previewOnly = true)
+        drawTilePass(canvas, rawT, previewOnly = false)
+        drawTilePass(canvas, rawT, previewOnly = true)
 
         if (clipped) {
             canvas.restore()
         }
     }
 
-    private fun drawTilePass(canvas: Canvas, t: Float, previewOnly: Boolean) {
+    private fun drawTilePass(canvas: Canvas, rawT: Float, previewOnly: Boolean) {
         for (tile in tiles) {
             val isPreview = tile.source != null
             if (isPreview != previewOnly) continue
@@ -504,7 +508,7 @@ internal class FolderZoom(
             val pose = LibraryMotion.folderIconPose(
                 tile.start.exactCenterX(), tile.start.exactCenterY(), tile.start.width().toFloat(),
                 tile.end.exactCenterX(), tile.end.exactCenterY(), tile.end.width().toFloat(),
-                t,
+                rawT,
                 itemAlpha
             )
             if (pose.size <= 0.5f) continue
@@ -518,7 +522,7 @@ internal class FolderZoom(
             canvas.scale(scale, scale)
             if (icon.clipToOutline) {
                 mask.rewind()
-                val r = icon.width * 0.235f
+                val r = icon.width * LibraryMotion.iosIconCornerRatio
                 mask.addRoundRect(0f, 0f, icon.width.toFloat(), icon.height.toFloat(), r, r, Path.Direction.CW)
                 canvas.clipPath(mask)
             }

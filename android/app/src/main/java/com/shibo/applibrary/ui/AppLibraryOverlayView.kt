@@ -19,10 +19,10 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
-import io.github.neoruaa.glasmio.scaffold.HeaderSprings
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -53,6 +53,13 @@ class AppLibraryOverlayView(
     private val searchMotion = GlassSpring(this, 0f, ::renderSearch)
     private val menuMotion = GlassSpring(this, 0f, ::renderMenu)
     private val pullDownSpring = GlassSpring(this, 0f, ::renderPullDown)
+    private val bottomOverscrollSpring = GlassSpring(this, 0f, ::renderBottomOverscroll)
+    private var bottomOverscrollPx = 0f
+    private var bottomOverscrollActive = false
+    private var bottomOverscrollStartRawX = 0f
+    private var bottomOverscrollStartRawY = 0f
+    private var pullDownVelocityTracker: VelocityTracker? = null
+    private var overscrollVelocityTracker: VelocityTracker? = null
     private var disposed = false
     private var generation = 0
     private var gridWidth = 0
@@ -87,6 +94,7 @@ class AppLibraryOverlayView(
     private val liveStripCapture = LiveGlassStripCapture(context)
     private var lastStripScrollY = Int.MIN_VALUE
     private var lastStripPodTransY = Float.NaN
+    private var lastStripContainerTransY = Float.NaN
     private var lastStripCapTransY = Float.NaN
     private var lastStripWallpaper: Bitmap? = null
     private var stripDirty = true
@@ -144,6 +152,9 @@ class AppLibraryOverlayView(
 
     private val pullDownMaxShiftPx: Float
         get() = IosStyleUtils.dpF(context, 38f)
+
+    private val bottomOverscrollMaxShiftPx: Float
+        get() = IosStyleUtils.dpF(context, 52f)
 
     private val maxSearchBlurPx: Float
         get() = IosStyleUtils.dpF(context, 32f)
@@ -249,6 +260,7 @@ class AppLibraryOverlayView(
                 ) {
                     return false
                 }
+                if (handleBottomOverscrollIntercept(ev)) return true
                 return super.onInterceptTouchEvent(ev)
             }
 
@@ -260,6 +272,7 @@ class AppLibraryOverlayView(
                 ) {
                     return true
                 }
+                if (handleBottomOverscrollTouch(ev)) return true
                 return super.onTouchEvent(ev)
             }
 
@@ -275,7 +288,7 @@ class AppLibraryOverlayView(
             }
         }.apply {
             isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_ALWAYS
+            overScrollMode = View.OVER_SCROLL_NEVER
             clipChildren = false
             clipToPadding = false
             isVerticalFadingEdgeEnabled = true
@@ -309,14 +322,10 @@ class AppLibraryOverlayView(
             LayoutParams(LayoutParams.MATCH_PARENT, statusBarHeightPx + IosStyleUtils.dp(context, 34f))
         )
 
-        // Floating iOS 27 Full-Pill Liquid Glass Search Capsule (live scroll-behind convex lens refraction!)
+        // Floating Kyant0 Liquid Glass Search Capsule (live scroll-behind convex lens refraction!)
         searchCapsuleGlass = LiquidGlassFrameLayout(
             context = context,
             cornerRadiusDp = 24f,
-            refractionHeightDp = 16f,
-            refractionAmountDp = 28f,
-            chromaticAberration = 0.46f,
-            tintAlpha = 0.16f,
             glassStyle = LiquidGlassStyle.SEARCH_PILL
         ).apply {
             layoutParams = LayoutParams(
@@ -328,7 +337,7 @@ class AppLibraryOverlayView(
                 rightMargin = IosStyleUtils.dp(context, 18f)
             }
             elevation = IosStyleUtils.dpF(context, 4f)
-            IosStyleUtils.attachPressBounce(this, 0.978f)
+            IosStyleUtils.attachPressBounce(this, 0.925f, inScrollContainer = false)
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
                 enterSearchMode(showKeyboard = true)
@@ -484,10 +493,6 @@ class AppLibraryOverlayView(
         activeSearchGlass = LiquidGlassFrameLayout(
             context = context,
             cornerRadiusDp = 24f,
-            refractionHeightDp = 14f,
-            refractionAmountDp = 20f,
-            chromaticAberration = 0.28f,
-            tintAlpha = 0.18f,
             glassStyle = LiquidGlassStyle.ACTIVE_SEARCH
         ).apply {
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -565,7 +570,7 @@ class AppLibraryOverlayView(
             ).apply {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
             }
-            IosStyleUtils.attachPressBounce(this, 0.92f)
+            IosStyleUtils.attachPressBounce(this, 0.92f, inScrollContainer = false)
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
                 exitSearchMode()
@@ -673,6 +678,9 @@ class AppLibraryOverlayView(
             if (pullDownArmed || pullDownActive || pullDownShiftPx > 0f || pullDownSpring.running) {
                 cancelPullDownImmediate()
             }
+            if (bottomOverscrollActive || bottomOverscrollPx != 0f || bottomOverscrollSpring.running) {
+                cancelBottomOverscrollImmediate()
+            }
             if (isSearchMode) hideKeyboard()
         }
         val x = (1f - p) * screenWidth
@@ -713,17 +721,20 @@ class AppLibraryOverlayView(
         }
         val curScrollY = podScrollView.scrollY
         val curPodTransY = podScrollView.translationY
+        val curContainerTransY = podGridContainer.translationY
         val curCapTransY = searchCapsuleGlass.translationY
-        val curWp = LiquidGlassBackdropCache.currentPageBackdrop()
+        val curWp = LiquidGlassBackdropCache.currentGlassLensBackdrop()
         val changed = force || stripDirty ||
             curScrollY != lastStripScrollY ||
             abs(curPodTransY - lastStripPodTransY) > 0.5f ||
+            abs(curContainerTransY - lastStripContainerTransY) > 0.5f ||
             abs(curCapTransY - lastStripCapTransY) > 0.5f ||
             curWp !== lastStripWallpaper
         if (!changed) return
 
         lastStripScrollY = curScrollY
         lastStripPodTransY = curPodTransY
+        lastStripContainerTransY = curContainerTransY
         lastStripCapTransY = curCapTransY
         lastStripWallpaper = curWp
         stripDirty = false
@@ -739,25 +750,27 @@ class AppLibraryOverlayView(
     }
 
     private fun renderPullDown(shiftPx: Float) {
-        pullDownShiftPx = shiftPx.coerceAtLeast(0f)
+        // Keep raw shiftPx unclamped for spatial translation so ElasticRebound bounces past 0f naturally,
+        // while strictly clamping visual opacity, blur, and glow outputs to non-negative pull distances.
+        pullDownShiftPx = shiftPx
         if (isSearchMode || searchMotion.running) return
         val v = LibraryMotion.pullDownVisualsFromShift(
-            shiftPx = pullDownShiftPx,
+            shiftPx = shiftPx.coerceAtLeast(0f),
             thresholdPx = pullDownThresholdPx,
             maxShiftPx = pullDownMaxShiftPx
         )
         podScrollView.pivotX = (podScrollView.width * 0.5f).takeIf { it > 0f } ?: (width * 0.5f)
         podScrollView.pivotY = 0f
-        podScrollView.translationY = v.podShiftPx
+        podScrollView.translationY = shiftPx
         podScrollView.scaleX = v.podScale
         podScrollView.scaleY = v.podScale
         podScrollView.alpha = v.podAlpha
         applyPodScrollBlur(LibraryMotion.pullDownBlurRadiusPx(v.readiness, maxPullDownPreviewBlurPx))
-        searchCapsuleGlass.translationY = v.capsuleShiftPx
+        searchCapsuleGlass.translationY = shiftPx * 0.22f
         capsuleInner.scaleX = v.capsuleInnerScale
         capsuleInner.scaleY = v.capsuleInnerScale
         capsuleGlowView.alpha = v.capsuleGlowAlpha
-        if (v.podShiftPx > 0.01f) {
+        if (abs(shiftPx) > 0.01f) {
             refreshSearchCapsuleLiveBackdrop()
             invalidateVisiblePodGlass()
         }
@@ -773,17 +786,147 @@ class AppLibraryOverlayView(
         handoffStartCapsuleGlowAlpha = 0f
     }
 
+    private fun renderBottomOverscroll(offsetPx: Float) {
+        bottomOverscrollPx = offsetPx
+        podGridContainer.translationY = offsetPx
+        if (abs(offsetPx) > 0.01f) {
+            refreshSearchCapsuleLiveBackdrop()
+            invalidateVisiblePodGlass()
+        }
+    }
+
+    private fun cancelBottomOverscrollImmediate() {
+        bottomOverscrollActive = false
+        overscrollVelocityTracker?.recycle()
+        overscrollVelocityTracker = null
+        bottomOverscrollSpring.snap(0f)
+        bottomOverscrollPx = 0f
+    }
+
+    private fun isPodScrollAtBottom(): Boolean {
+        val maxScrollY = (podGridContainer.height - podScrollView.height).coerceAtLeast(0)
+        return podScrollView.scrollY >= maxScrollY - IosStyleUtils.dp(context, 1f)
+    }
+
+    private fun handleBottomOverscrollIntercept(ev: MotionEvent): Boolean {
+        if (pageProgress < 0.99f || isInSubMode() || pullDownActive || searchMotion.running) {
+            if (bottomOverscrollActive) cancelBottomOverscrollImmediate()
+            return false
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (bottomOverscrollSpring.running) bottomOverscrollSpring.cancel()
+                overscrollVelocityTracker?.recycle()
+                overscrollVelocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                bottomOverscrollStartRawX = ev.rawX
+                bottomOverscrollStartRawY = ev.rawY
+            }
+            MotionEvent.ACTION_MOVE -> {
+                overscrollVelocityTracker?.addMovement(ev)
+                val dx = ev.rawX - bottomOverscrollStartRawX
+                val dy = ev.rawY - bottomOverscrollStartRawY
+                if (!bottomOverscrollActive && isPodScrollAtBottom() &&
+                    dy < -touchSlop && abs(dy) > abs(dx) * 1.25f
+                ) {
+                    bottomOverscrollActive = true
+                    bottomOverscrollStartRawY = ev.rawY
+                    bottomOverscrollSpring.cancel()
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!bottomOverscrollActive) {
+                    overscrollVelocityTracker?.recycle()
+                    overscrollVelocityTracker = null
+                }
+            }
+        }
+        return false
+    }
+
+    private fun handleBottomOverscrollTouch(ev: MotionEvent): Boolean {
+        if (pageProgress < 0.99f || isInSubMode() || pullDownActive || searchMotion.running) {
+            if (bottomOverscrollActive) cancelBottomOverscrollImmediate()
+            return false
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (bottomOverscrollSpring.running) {
+                    bottomOverscrollSpring.cancel()
+                }
+                overscrollVelocityTracker?.recycle()
+                overscrollVelocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                bottomOverscrollStartRawX = ev.rawX
+                bottomOverscrollStartRawY = ev.rawY
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                overscrollVelocityTracker?.addMovement(ev)
+                if (!bottomOverscrollActive) {
+                    val dx = ev.rawX - bottomOverscrollStartRawX
+                    val dy = ev.rawY - bottomOverscrollStartRawY
+                    if (dy < -touchSlop && abs(dy) > abs(dx) * 1.25f && isPodScrollAtBottom()) {
+                        bottomOverscrollActive = true
+                        bottomOverscrollStartRawY = ev.rawY
+                        bottomOverscrollSpring.cancel()
+                    } else {
+                        if (!isPodScrollAtBottom()) {
+                            bottomOverscrollStartRawX = ev.rawX
+                            bottomOverscrollStartRawY = ev.rawY
+                        }
+                        return false
+                    }
+                }
+                val excessUp = (bottomOverscrollStartRawY - ev.rawY).coerceAtLeast(0f)
+                if (excessUp <= 0f) {
+                    bottomOverscrollActive = false
+                    bottomOverscrollSpring.snap(0f)
+                    return false
+                }
+                val damped = -LibraryMotion.overscrollDampedShift(excessUp, bottomOverscrollMaxShiftPx)
+                bottomOverscrollSpring.snap(damped)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasActive = bottomOverscrollActive
+                bottomOverscrollActive = false
+                val releaseVel = overscrollVelocityTracker?.let { vt ->
+                    vt.addMovement(ev)
+                    vt.computeCurrentVelocity(1000)
+                    vt.yVelocity * 0.35f
+                } ?: 0f
+                overscrollVelocityTracker?.recycle()
+                overscrollVelocityTracker = null
+                if (wasActive || abs(bottomOverscrollPx) > 0.5f) {
+                    val vel = if (ev.actionMasked == MotionEvent.ACTION_CANCEL) 0f else releaseVel
+                    bottomOverscrollSpring.release(
+                        from = bottomOverscrollPx,
+                        velocity = vel,
+                        target = 0f,
+                        spec = LibraryMotion.overscrollReturn,
+                        pageEdgeClamp = false
+                    )
+                    return wasActive
+                }
+            }
+        }
+        return false
+    }
+
     private fun renderSearch(value: Float) {
+        // Keep raw spring value unclamped for spatial transforms (Mochi Present organic overshoot),
+        // while strictly clamping alpha, blur, and clip/inset outputs.
+        val rawT = value
         val t = value.coerceIn(0f, 1f)
         val openFade = LibraryMotion.smooth(t * 1.55f)
         gridLayer.alpha = 1f
 
-        // Real-time iOS 27 blur-out / blur-in on podScrollView while the floating search pill stays razor-sharp.
+        // Real-time blur-out / blur-in on podScrollView while the floating search pill stays razor-sharp.
         val baseShift = IosStyleUtils.dpF(context, 24f)
         podScrollView.pivotX = (podScrollView.width * 0.5f).takeIf { it > 0f } ?: (width * 0.5f)
         podScrollView.pivotY = 0f
-        podScrollView.translationY = LibraryMotion.searchGridShift(t, handoffStartShiftPx, baseShift)
-        val podScale = LibraryMotion.searchGridScale(t, handoffStartScale)
+        podScrollView.translationY = LibraryMotion.searchGridShift(rawT, handoffStartShiftPx, baseShift)
+        val podScale = LibraryMotion.searchGridScale(rawT, handoffStartScale)
         podScrollView.scaleX = podScale
         podScrollView.scaleY = podScale
         val podAlpha = LibraryMotion.searchGridAlpha(t, handoffStartAlpha)
@@ -791,14 +934,14 @@ class AppLibraryOverlayView(
         val blurPx = if (podAlpha <= 0.005f) 0f else LibraryMotion.searchBlurRadiusPx(t, handoffStartBlurPx, maxSearchBlurPx)
         applyPodScrollBlur(blurPx)
 
-        val capsuleY = LibraryMotion.lerp(handoffStartCapsuleShiftPx, 0f, t)
+        val capsuleY = LibraryMotion.lerp(handoffStartCapsuleShiftPx, 0f, rawT)
         val capsuleSwap = LibraryMotion.smooth((t * 3.0f).coerceIn(0f, 1f))
         searchCapsuleGlass.translationY = capsuleY
         searchCapsuleGlass.alpha = 1f - capsuleSwap
-        val innerScale = LibraryMotion.lerp(handoffStartCapsuleInnerScale, 1f, t)
+        val innerScale = LibraryMotion.lerp(handoffStartCapsuleInnerScale, 1f, rawT).coerceAtLeast(0.5f)
         capsuleInner.scaleX = innerScale
         capsuleInner.scaleY = innerScale
-        capsuleGlowView.alpha = LibraryMotion.lerp(handoffStartCapsuleGlowAlpha, 0f, t)
+        capsuleGlowView.alpha = LibraryMotion.lerp(handoffStartCapsuleGlowAlpha, 0f, t).coerceIn(0f, 1f)
         topStatusScrimView.alpha = LibraryMotion.scrollUnderTopVeilAlpha(
             podScrollView.scrollY, IosStyleUtils.dpF(context, 36f)
         ) * (1f - capsuleSwap)
@@ -814,20 +957,20 @@ class AppLibraryOverlayView(
         activeSearchGlass.visualInsetRightPx = LibraryMotion.searchCapsuleInsetRightPx(t, cancelSlotPx)
         val activeSpan = (activeSearchGlass.width - cancelSlotPx).takeIf { activeSearchGlass.width > 0 }
             ?: (width - IosStyleUtils.dp(context, 92f)).coerceAtLeast(1).toFloat()
-        activeSearchGlass.getChildAt(0)?.translationX = (activeSpan * 0.24f) * (1f - t)
+        activeSearchGlass.getChildAt(0)?.translationX = (activeSpan * 0.24f) * (1f - rawT)
 
         cancelSearch.translationY = capsuleY
         cancelSearch.alpha = LibraryMotion.searchCancelAlpha(t)
-        cancelSearch.translationX = LibraryMotion.searchCancelSlidePx(t, IosStyleUtils.dpF(context, 22f))
+        cancelSearch.translationX = LibraryMotion.searchCancelSlidePx(rawT, IosStyleUtils.dpF(context, 22f))
 
         alphaScrollView.alpha = LibraryMotion.smooth(((t - 0.14f) / 0.86f).coerceIn(0f, 1f))
         alphabetIndex.alpha = alphaScrollView.alpha
         alphaScrollView.pivotX = (alphaScrollView.width * 0.5f).takeIf { it > 0f } ?: (width * 0.5f)
         alphaScrollView.pivotY = 0f
-        val listScale = LibraryMotion.lerp(0.965f, 1f, t)
+        val listScale = LibraryMotion.lerp(0.965f, 1f, rawT).coerceAtLeast(0.5f)
         alphaScrollView.scaleX = listScale
         alphaScrollView.scaleY = listScale
-        alphaScrollView.translationY = IosStyleUtils.dpF(context, 28f) * (1f - t)
+        alphaScrollView.translationY = IosStyleUtils.dpF(context, 28f) * (1f - rawT)
         activeSearchGlass.invalidate()
     }
 
@@ -864,7 +1007,12 @@ class AppLibraryOverlayView(
         pageBackdropLayer.visibility = View.INVISIBLE
         backdropView.setImageDrawable(null)
         expandedLayer.reset()
+        pullDownVelocityTracker?.recycle()
+        pullDownVelocityTracker = null
+        overscrollVelocityTracker?.recycle()
+        overscrollVelocityTracker = null
         pullDownSpring.cancel()
+        bottomOverscrollSpring.cancel()
         searchMotion.cancel()
         menuMotion.cancel()
     }
@@ -951,6 +1099,7 @@ class AppLibraryOverlayView(
         isSearchMode = false
         resetHandoffVisuals()
         cancelPullDownImmediate()
+        cancelBottomOverscrollImmediate()
         gridLayer.translationY = 0f
         gridLayer.scaleX = 1f
         gridLayer.scaleY = 1f
@@ -991,6 +1140,7 @@ class AppLibraryOverlayView(
         activeSearchGlass.visualInsetRightPx = 0f
         resetHandoffVisuals()
         cancelPullDownImmediate()
+        cancelBottomOverscrollImmediate()
         podScrollView.scrollTo(0, 0)
         stripDirty = true
     }
@@ -1056,6 +1206,8 @@ class AppLibraryOverlayView(
             pullDownActive = true
             pullDownArmed = false
             pullDownSpring.cancel()
+            pullDownVelocityTracker?.recycle()
+            pullDownVelocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
             pullDownCaptureRawY = pullDownDownRawY + touchSlop
             pullDownRawDistance = 0f
             pullDownCrossedThreshold = false
@@ -1082,6 +1234,12 @@ class AppLibraryOverlayView(
     private fun finishPullDown(cancelled: Boolean) {
         val rawDown = pullDownRawDistance
         val wasActive = pullDownActive
+        val releaseVelPxPerSec = pullDownVelocityTracker?.let { vt ->
+            vt.computeCurrentVelocity(1000)
+            vt.yVelocity * 0.45f
+        } ?: 0f
+        pullDownVelocityTracker?.recycle()
+        pullDownVelocityTracker = null
         pullDownArmed = false
         pullDownFromGrid = false
         pullDownActive = false
@@ -1105,11 +1263,20 @@ class AppLibraryOverlayView(
             IosStyleUtils.performTapHaptic(this)
             enterSearchMode(showKeyboard = true, handoff = visuals)
         } else {
-            pullDownSpring.animate(0f, HeaderSprings.returning)
+            val vel = if (cancelled) 0f else releaseVelPxPerSec
+            pullDownSpring.release(
+                from = pullDownShiftPx,
+                velocity = vel,
+                target = 0f,
+                spec = LibraryMotion.pullDownReturn,
+                pageEdgeClamp = false
+            )
         }
     }
 
     private fun cancelPullDownImmediate() {
+        pullDownVelocityTracker?.recycle()
+        pullDownVelocityTracker = null
         pullDownArmed = false
         pullDownFromGrid = false
         pullDownActive = false
@@ -1166,6 +1333,7 @@ class AppLibraryOverlayView(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (pullDownActive) {
+                    pullDownVelocityTracker?.addMovement(ev)
                     updatePullDownDrag(ev.rawY)
                     return true
                 }
@@ -1177,6 +1345,7 @@ class AppLibraryOverlayView(
             }
             MotionEvent.ACTION_UP -> {
                 if (pullDownActive) {
+                    pullDownVelocityTracker?.addMovement(ev)
                     updatePullDownDrag(ev.rawY)
                     finishPullDown(cancelled = false)
                     return true
@@ -1342,9 +1511,9 @@ class AppLibraryOverlayView(
                         contentDescription = entry.label
                         layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
                         if (config.iosSquircleIcons) {
-                            IosStyleUtils.applyIosIconShape(this, 0.235f)
+                            IosStyleUtils.applyIosIconShape(this, LibraryMotion.iosIconCornerRatio)
                         }
-                        IosStyleUtils.attachPressBounce(this, 0.87f)
+                        IosStyleUtils.attachPressBounce(this, 0.925f, inScrollContainer = true)
                         setOnClickListener {
                             IosStyleUtils.performTapHaptic(this)
                             launchApp(entry)
@@ -1413,7 +1582,7 @@ class AppLibraryOverlayView(
         if (searchEditText.text.isNullOrEmpty()) rebuildAlphabetList("") else searchEditText.setText("")
         searchLayer.visibility = View.VISIBLE
         searchMotion.snap(0f)
-        searchMotion.animate(1f, HeaderSprings.geometry)
+        searchMotion.animate(1f, LibraryMotion.searchOpen)
         if (showKeyboard) {
             requestSearchFocusAndKeyboard(session, attempt = 0)
         }
@@ -1463,7 +1632,7 @@ class AppLibraryOverlayView(
         resetHandoffVisuals()
         pullDownSpring.snap(0f, draw = false)
         pullDownShiftPx = 0f
-        searchMotion.animate(0f, HeaderSprings.geometry) {
+        searchMotion.animate(0f, LibraryMotion.searchClose) {
             searchLayer.visibility = View.GONE
             searchEditText.text?.clear()
             gridLayer.alpha = 1f
@@ -1651,10 +1820,6 @@ class AppLibraryOverlayView(
         val surface = LiquidGlassFrameLayout(
             context = context,
             cornerRadiusDp = 22f,
-            refractionHeightDp = 16f,
-            refractionAmountDp = 22f,
-            chromaticAberration = 0.24f,
-            tintAlpha = 0.16f,
             glassStyle = LiquidGlassStyle.CONTEXT_MENU
         ).apply {
             addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -1675,7 +1840,7 @@ class AppLibraryOverlayView(
         surface.pivotY = if (fitsBelow) 0f else h.toFloat()
         contextMenuLayer.addView(surface, lp)
         menuMotion.snap(0f)
-        menuMotion.animate(1f, HeaderSprings.geometry)
+        menuMotion.animate(1f, LibraryMotion.menuOpen)
     }
 
     private fun addMenuDivider(parent: LinearLayout) {
@@ -1701,6 +1866,7 @@ class AppLibraryOverlayView(
                 IosStyleUtils.dp(context, 18f),
                 IosStyleUtils.dp(context, 13f)
             )
+            IosStyleUtils.attachPressBounce(this, 0.965f, inScrollContainer = false)
             setOnClickListener {
                 IosStyleUtils.performTapHaptic(this)
                 onClick()
@@ -1715,7 +1881,7 @@ class AppLibraryOverlayView(
     private fun dismissContextMenu() {
         if (!isContextMenuOpen) return
         isContextMenuOpen = false
-        menuMotion.animate(0f, HeaderSprings.interactive) {
+        menuMotion.animate(0f, LibraryMotion.menuClose) {
             contextMenuLayer.removeAllViews()
             menuSurface = null
             contextMenuLayer.visibility = View.GONE

@@ -1,0 +1,12 @@
+AndroidLiquidGlass (Backdrop) • Copyright 2025 Kyant • Apache License 2.0
+https://github.com/Kyant0/AndroidLiquidGlass
+
+Ported to native Android Views + AGSL RuntimeShader (API 33-35) without Jetpack Compose runtime:
+- backdrop/internal/Shaders.kt: RoundedRectSDF (radiusAt, sdRoundedRect, gradSdRoundedRect),
+  circleMap, RoundedRectRefractionWithDispersionShaderString (7-band spectral dispersion lens),
+  DefaultHighlightShaderString, and AmbientHighlightShaderString.
+- backdrop/effects/ColorFilter.kt: vibrancy() / colorControlsColorFilter matrix (0.213, 0.715, 0.072).
+- backdrop/highlight/HighlightStyle.kt & HighlightModifier.kt: 45-degree clipped BlendMode.PLUS
+  specular highlight stroke and ambient rim separation.
+
+Licensed under the Apache License, Version 2.0 (see META-INF/glasmio/Apache-2.0.txt).

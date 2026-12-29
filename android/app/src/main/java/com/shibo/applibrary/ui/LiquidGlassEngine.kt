@@ -4,11 +4,14 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RuntimeShader
@@ -20,81 +23,135 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
-import io.github.neoruaa.glasmio.glass.render.optics.CustomGlassChromaticFunctions
-import io.github.neoruaa.glasmio.glass.render.optics.NativeGlassMaterialFunctions
-import io.github.neoruaa.glasmio.glass.render.optics.NativeGlassRefractionFunctions
-import io.github.neoruaa.glasmio.glass.render.optics.NativeGlassSpectralFunctions
-import io.github.neoruaa.glasmio.scaffold.HeaderSprings
+import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Glasmio v0.1.7 recovered QuartzCore Liquid Glass material recipes adapted for native Android Views.
- * See docs/Glasmio.md and META-INF/glasmio/ for Apache-2.0 attribution.
+ * Calibrated Kyant0/AndroidLiquidGlass optical presets for native Android Views.
+ *
+ * Key optical recipe:
+ * - High-detail crisp / micro-blurred sampling backdrop (never soupy 25dp blur)
+ * - Exact Kyant0 convex SDF lens refraction (`-refractionAmount`) + 7-band spectral dispersion
+ * - Kyant0 `vibrancy()` saturation boost (1.45-1.50x) + near-zero flat milky fill
+ * - `BlendMode.PLUS` additive 45-degree SDF specular highlight rim + subtle ambient separation
  */
 data class LiquidGlassStyle(
-    val maxLuma: Float,
-    val saturation: Float,
-    val whiteFillAlpha: Float,
-    val darkFillAlpha: Float,
-    val outerRefractionOpacity: Float,
-    val rimIntensity: Float,
-    val glassOpacity: Float
+    val refractionHeightDp: Float,
+    val refractionAmountDp: Float,
+    val depthEffect: Float,
+    val chromaticAberration: Float,
+    val vibrancySaturation: Float,
+    val contrast: Float,
+    val brightness: Float,
+    val whiteTintAlpha: Float,
+    val darkTintAlpha: Float,
+    val adaptiveBrightTint: Float,
+    val glassOpacity: Float,
+    val highlightStrokeWidthDp: Float,
+    val highlightFalloff: Float,
+    val highlightAlpha: Float,
+    val ambientStrokeWidthDp: Float,
+    val ambientHighlightAlpha: Float
 ) {
     companion object {
-        // Crystal-clear iOS 27 category pod (Glasmio Regular Light inspired: sat 1.20, high clarity, luminous bevel)
+        /** Category Pod: soft natural Kyant0 convex lens + delicate restrained corner glints (anti-glare on snow). */
         val POD = LiquidGlassStyle(
-            maxLuma = 0.90f,
-            saturation = 1.20f,
-            whiteFillAlpha = 0.14f,
-            darkFillAlpha = 0.045f,
-            outerRefractionOpacity = 0.34f,
-            rimIntensity = 1.05f,
-            glassOpacity = 0.84f
+            refractionHeightDp = 14f,
+            refractionAmountDp = 22f,
+            depthEffect = 0.65f,
+            chromaticAberration = 0.42f,
+            vibrancySaturation = 1.28f,
+            contrast = 1.01f,
+            brightness = -0.01f,
+            whiteTintAlpha = 0.015f,
+            darkTintAlpha = 0.075f,
+            adaptiveBrightTint = 0.12f,
+            glassOpacity = 0.94f,
+            highlightStrokeWidthDp = 0.80f,
+            highlightFalloff = 2.60f,
+            highlightAlpha = 0.18f,
+            ambientStrokeWidthDp = 0.70f,
+            ambientHighlightAlpha = 0.12f
         )
 
-        // Floating iOS 27 search pill with live scroll-behind refraction & chroma-preserving maxLuma legibility
+        /** Floating Search Pill: silky natural live scroll-behind convex lens & restrained hairline rim. */
         val SEARCH_PILL = LiquidGlassStyle(
-            maxLuma = 0.72f,
-            saturation = 1.24f,
-            whiteFillAlpha = 0.16f,
-            darkFillAlpha = 0.11f,
-            outerRefractionOpacity = 0.46f,
-            rimIntensity = 1.15f,
-            glassOpacity = 0.93f
+            refractionHeightDp = 11f,
+            refractionAmountDp = 20f,
+            depthEffect = 0.65f,
+            chromaticAberration = 0.48f,
+            vibrancySaturation = 1.30f,
+            contrast = 1.02f,
+            brightness = -0.01f,
+            whiteTintAlpha = 0.02f,
+            darkTintAlpha = 0.10f,
+            adaptiveBrightTint = 0.16f,
+            glassOpacity = 0.96f,
+            highlightStrokeWidthDp = 0.85f,
+            highlightFalloff = 2.40f,
+            highlightAlpha = 0.26f,
+            ambientStrokeWidthDp = 0.75f,
+            ambientHighlightAlpha = 0.14f
         )
 
-        // Active search input pill (slightly richer smoked frost so typed white text stays razor-sharp)
+        /** Active Search Input Bar: calm crystal optics so typed white text stays razor-sharp. */
         val ACTIVE_SEARCH = LiquidGlassStyle(
-            maxLuma = 0.60f,
-            saturation = 1.16f,
-            whiteFillAlpha = 0.09f,
-            darkFillAlpha = 0.24f,
-            outerRefractionOpacity = 0.28f,
-            rimIntensity = 0.96f,
-            glassOpacity = 0.91f
+            refractionHeightDp = 10f,
+            refractionAmountDp = 15f,
+            depthEffect = 0.45f,
+            chromaticAberration = 0.35f,
+            vibrancySaturation = 1.22f,
+            contrast = 1.01f,
+            brightness = -0.02f,
+            whiteTintAlpha = 0.015f,
+            darkTintAlpha = 0.18f,
+            adaptiveBrightTint = 0.16f,
+            glassOpacity = 0.95f,
+            highlightStrokeWidthDp = 0.85f,
+            highlightFalloff = 2.40f,
+            highlightAlpha = 0.24f,
+            ambientStrokeWidthDp = 0.75f,
+            ambientHighlightAlpha = 0.13f
         )
 
-        // Haptic Touch floating glass context menu
+        /** Haptic Touch floating glass context menu card. */
         val CONTEXT_MENU = LiquidGlassStyle(
-            maxLuma = 0.46f,
-            saturation = 1.18f,
-            whiteFillAlpha = 0.06f,
-            darkFillAlpha = 0.38f,
-            outerRefractionOpacity = 0.26f,
-            rimIntensity = 0.98f,
-            glassOpacity = 0.95f
+            refractionHeightDp = 13f,
+            refractionAmountDp = 20f,
+            depthEffect = 0.55f,
+            chromaticAberration = 0.45f,
+            vibrancySaturation = 1.26f,
+            contrast = 1.02f,
+            brightness = -0.03f,
+            whiteTintAlpha = 0.02f,
+            darkTintAlpha = 0.28f,
+            adaptiveBrightTint = 0.14f,
+            glassOpacity = 0.97f,
+            highlightStrokeWidthDp = 0.85f,
+            highlightFalloff = 2.30f,
+            highlightAlpha = 0.28f,
+            ambientStrokeWidthDp = 0.75f,
+            ambientHighlightAlpha = 0.15f
         )
     }
 }
 
-/** Loaded on the library executor, never in a card constructor or a draw pass. */
+/**
+ * Dual-tier wallpaper backdrop cache (loaded on background executor, never on UI draw):
+ *
+ * 1. `cachedGlassLensBitmap`: high-detail crisp / micro-blurred (~2-3dp, ~540px wide) wallpaper
+ *    dedicated to Kyant0 Liquid Glass lenses so real wallpaper edges, snow, branches, and colors
+ *    visibly bend and split into spectral chromatic fringes along every glass perimeter.
+ * 2. `cachedPageBackdropBitmap`: softly blurred ambient full-screen page wallpaper for `backdropView`.
+ */
 object LiquidGlassBackdropCache {
     private const val TAG = "AppleAppLibrary"
 
     @Volatile
-    private var cachedWallpaperBitmap: Bitmap? = null
+    private var cachedGlassLensBitmap: Bitmap? = null
 
     @Volatile
     private var cachedPageBackdropBitmap: Bitmap? = null
@@ -102,21 +159,27 @@ object LiquidGlassBackdropCache {
     @Volatile
     private var lastFetchMs: Long = 0L
 
-    fun current(): Bitmap? = cachedWallpaperBitmap?.takeUnless { it.isRecycled }
+    /** High-detail micro-blurred wallpaper specifically for Kyant0 Liquid Glass optical lenses. */
+    fun currentGlassLensBackdrop(): Bitmap? = cachedGlassLensBitmap?.takeUnless { it.isRecycled }
 
-    fun currentPageBackdrop(): Bitmap? = cachedPageBackdropBitmap?.takeUnless { it.isRecycled } ?: current()
+    /** Softly blurred ambient wallpaper for the full-screen App Library page background. */
+    fun currentPageBackdrop(): Bitmap? =
+        cachedPageBackdropBitmap?.takeUnless { it.isRecycled } ?: currentGlassLensBackdrop()
+
+    fun current(): Bitmap? = currentGlassLensBackdrop()
 
     @Synchronized
     fun getWallpaperBitmap(context: Context): Bitmap? {
         val now = SystemClock.elapsedRealtime()
-        if (lastFetchMs != 0L && now - lastFetchMs < 30_000L) return current()
+        if (lastFetchMs != 0L && now - lastFetchMs < 30_000L) return currentGlassLensBackdrop()
         lastFetchMs = now
-        cachedWallpaperBitmap = runCatching {
+        cachedGlassLensBitmap = runCatching {
             val wm = WallpaperManager.getInstance(context.applicationContext)
             val drawable = wm.peekDrawable() ?: wm.drawable ?: return@runCatching null
             val dm = context.resources.displayMetrics
-            val w = 270
-            val h = (w.toLong() * dm.heightPixels / dm.widthPixels.coerceAtLeast(1)).toInt().coerceIn(120, 720)
+            // 540px wide high-detail sampling buffer (~2-3dp optical micro-blur, NOT soupy 25dp mud)
+            val w = 540
+            val h = (w.toLong() * dm.heightPixels / dm.widthPixels.coerceAtLeast(1)).toInt().coerceIn(240, 1440)
             val target = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(target)
             val raw = (drawable as? BitmapDrawable)?.bitmap
@@ -133,19 +196,21 @@ object LiquidGlassBackdropCache {
                 copy.setBounds(0, 0, w, h)
                 copy.draw(canvas)
             }
-            fastBoxBlur(target, radius = 4)
+            // Gentle 3-pixel micro-blur (~4-5dp at 1080p) makes glass interiors silky smooth while
+            // edges still refract real wallpaper silhouettes naturally without harsh artifacts.
+            fastBoxBlur(target, radius = 3, passes = 1).apply { prepareToDraw() }
         }.onFailure {
             Log.w(TAG, "Wallpaper not available, using translucent glass")
         }.getOrNull()
-        return current()
+        return currentGlassLensBackdrop()
     }
 
-    // A static wallpaper only needs one additional low-resolution blur per setting.
+    // Softly blurred ambient page backdrop (separate from crisp lens backdrop).
     // Never capture the launcher itself: icons and widgets must stay out of this layer.
     @Synchronized
     fun preparePageBackdrop(context: Context, blurRadius: Int, changed: Boolean): Bitmap? {
         if (changed) {
-            cachedWallpaperBitmap = null
+            cachedGlassLensBitmap = null
             cachedPageBackdropBitmap = null
             lastFetchMs = 0L
         }
@@ -153,21 +218,25 @@ object LiquidGlassBackdropCache {
             cachedPageBackdropBitmap = null
             return null
         }
-        val source = getWallpaperBitmap(context) ?: return null
+        val lensSource = getWallpaperBitmap(context) ?: return null
+        val pageW = 270
+        val pageH = (pageW.toLong() * lensSource.height / lensSource.width.coerceAtLeast(1)).toInt().coerceIn(120, 720)
+        val downscaled = Bitmap.createScaledBitmap(lensSource, pageW, pageH, true)
         val screenWidth = context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
-        val radius = (blurRadius * source.width.toFloat() / screenWidth).toInt().coerceIn(1, 48)
-        val blurred = fastBoxBlur(source, radius).apply { prepareToDraw() }
+        val radius = (blurRadius * pageW.toFloat() / screenWidth).toInt().coerceIn(2, 48)
+        val blurred = fastBoxBlur(downscaled, radius, passes = 2).apply { prepareToDraw() }
+        if (downscaled !== lensSource) downscaled.recycle()
         cachedPageBackdropBitmap = blurred
         return blurred
     }
 
-    private fun fastBoxBlur(src: Bitmap, radius: Int): Bitmap {
+    private fun fastBoxBlur(src: Bitmap, radius: Int, passes: Int = 2): Bitmap {
         val w = src.width
         val h = src.height
         val pix = IntArray(w * h)
         src.getPixels(pix, 0, w, 0, 0, w, h)
         val tmp = IntArray(w * h)
-        fastBoxBlurInPlace(pix, tmp, w, h, radius, passes = 2)
+        fastBoxBlurInPlace(pix, tmp, w, h, radius, passes = passes)
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
             setPixels(pix, 0, w, 0, 0, w, h)
         }
@@ -235,10 +304,11 @@ object LiquidGlassBackdropCache {
 }
 
 /**
- * Reusable low-resolution offscreen backdrop strip for the floating iOS 27 Liquid Glass search pill.
- * Captures the blurred wallpaper + overlapping scrolled pod rows directly behind the pill (plus a
- * refraction margin so convex lens edges bend nearby colorful icons smoothly around the capsule rim),
- * with zero per-frame allocations at 120Hz.
+ * Reusable crisp offscreen backdrop strip for the floating Liquid Glass search pill.
+ * Captures the high-detail wallpaper + overlapping scrolled pod rows directly behind the pill
+ * at ~1/2 screen width with very light (~2-3dp) optical softening and zero per-frame allocation,
+ * so scrolling colorful app icons visibly curve, magnify, and split into spectral edges inside
+ * the capsule's Kyant0 convex lens.
  */
 internal class LiveGlassStripCapture(private val context: Context) {
     private var bitmap: Bitmap? = null
@@ -268,15 +338,16 @@ internal class LiveGlassStripCapture(private val context: Context) {
         val capH = targetCapsule.height
         if (capW <= 0 || capH <= 0 || screenWidth <= 0 || screenHeight <= 0) return false
 
-        val marginX = IosStyleUtils.dpF(context, 18f)
-        val marginY = IosStyleUtils.dpF(context, 16f)
+        // Match softer Kyant0 convex lens refractionAmount (20dp) so inward sampling pulls nearby icons smoothly
+        val marginX = IosStyleUtils.dpF(context, 22f)
+        val marginY = IosStyleUtils.dpF(context, 18f)
         val logicalW = capW + marginX * 2f
         val logicalH = capH + marginY * 2f
 
-        // Downsample ~4x for fast CPU/GPU transfer + natural optical softness behind curved glass.
-        val downscale = min(0.26f, 260f / logicalW.coerceAtLeast(1f))
-        val stripW = (logicalW * downscale).roundToInt().coerceIn(48, 280)
-        val stripH = (logicalH * downscale).roundToInt().coerceIn(24, 96)
+        // Crisp ~1/2 screen resolution (up to 540px wide) so icons keep razor-clear contours for dispersion
+        val downscale = min(0.50f, 540f / logicalW.coerceAtLeast(1f))
+        val stripW = (logicalW * downscale).roundToInt().coerceIn(96, 540)
+        val stripH = (logicalH * downscale).roundToInt().coerceIn(40, 168)
 
         ensureBuffer(stripW, stripH)
         val bmp = bitmap ?: return false
@@ -292,12 +363,11 @@ internal class LiveGlassStripCapture(private val context: Context) {
             val sampleRight = sampleLeft + logicalW
             val sampleBottom = sampleTop + logicalH
 
-            // Check first whether any pod row actually overlaps the capsule's extended refraction rect.
             val scrollY = scrollView.scrollY.toFloat()
             val scrollOffsetY = scrollView.top + scrollView.translationY - scrollY
             val scrollOffsetX = scrollView.left + scrollView.translationX
-            val containerTopInGrid = scrollOffsetY + podGridContainer.top
-            val containerLeftInGrid = scrollOffsetX + podGridContainer.left
+            val containerTopInGrid = scrollOffsetY + podGridContainer.top + podGridContainer.translationY
+            val containerLeftInGrid = scrollOffsetX + podGridContainer.left + podGridContainer.translationX
 
             var hasOverlap = false
             val childCount = podGridContainer.childCount
@@ -312,14 +382,13 @@ internal class LiveGlassStripCapture(private val context: Context) {
                 }
             }
             if (!hasOverlap) {
-                // No pods behind the pill (rest state / horizontal page swipe): let the GPU shader
-                // sample the screen-aligned blurred wallpaper directly at zero CPU cost.
+                // No pods behind the pill: GPU shader samples crisp glassLensBackdrop directly at zero CPU cost.
                 targetCapsule.clearLiveStripBackdrop()
                 return false
             }
 
-            // 1. Draw the exact screen-aligned slice of the blurred wallpaper backdrop (matching screen-space GPU sampling).
-            val wp = LiquidGlassBackdropCache.currentPageBackdrop()
+            // 1. Draw the crisp high-detail wallpaper lens slice behind the capsule.
+            val wp = LiquidGlassBackdropCache.currentGlassLensBackdrop()
             if (wp != null && !wp.isRecycled) {
                 val sx0 = ((sampleLeft / screenWidth) * wp.width).roundToInt().coerceIn(0, wp.width - 1)
                 val sy0 = ((sampleTop / screenHeight) * wp.height).roundToInt().coerceIn(0, wp.height - 1)
@@ -368,8 +437,8 @@ internal class LiveGlassStripCapture(private val context: Context) {
                 c.restoreToCount(saveCount)
             }
 
-            // 3. Apply a lightweight in-place optical blur to the colorful icons passing behind the pill,
-            // matching iOS 27's softly frosted liquid lens refraction (zero per-frame allocation).
+            // 3. Gentle (~4dp) micro-blur on reusable buffers so icons passing behind the pill stay
+            // silky and naturally refracted without noisy edge distortion.
             val n = stripW * stripH
             if (pixBuf.size < n) {
                 pixBuf = IntArray(n)
@@ -418,167 +487,23 @@ internal class LiveGlassStripCapture(private val context: Context) {
 }
 
 /**
- * Glasmio v0.1.7 Liquid Glass View surface powered by Android AGSL RuntimeShader (API 33–35),
- * supporting both screen-aligned wallpaper sampling and live scroll-behind strip refraction.
+ * Faithful Kyant0/AndroidLiquidGlass native Android View surface (API 33-35 AGSL RuntimeShader).
+ *
+ * Pipeline per frame:
+ * 1. Exact Kyant0 convex SDF refraction (`-refractionAmount`) + 7-band spectral chromatic dispersion
+ *    sampling the crisp high-detail wallpaper lens backdrop (or live scrolling strip behind search pill).
+ * 2. Kyant0 `vibrancy()` color controls (1.45-1.50x saturation) + near-zero flat surface tint.
+ * 3. Clipped Kyant0 `AmbientHighlightShaderString` (subtle directional contrast for snowy wallpaper)
+ *    + `DefaultHighlightShaderString` drawn with `Paint.blendMode = BlendMode.PLUS` at 45 degrees.
  */
 open class LiquidGlassFrameLayout(
     context: Context,
-    private val cornerRadiusDp: Float = 38f,
-    private val refractionHeightDp: Float = 22f,
-    private val refractionAmountDp: Float = 36f,
-    private val chromaticAberration: Float = 0.42f,
-    private val tintAlpha: Float = 0.24f,
+    val cornerRadiusDp: Float = 25f,
     private val glassStyle: LiquidGlassStyle = LiquidGlassStyle.POD
 ) : FrameLayout(context) {
 
     companion object {
-        private const val LIQUID_GLASS_AGSL = """
-            uniform shader backdrop;
-            uniform float2 size;
-            uniform float2 screenPos;
-            uniform float2 screenScale;
-            uniform float density;
-            uniform float hasWallpaper;
-            uniform float2 screenSize;
-            uniform float2 backdropSize;
-            uniform float cornerRadius;
-            uniform float refractionHeight;
-            uniform float refractionAmount;
-            uniform float chromaticAberration;
-            uniform float tintAlpha;
-            uniform float maxLuma;
-            uniform float saturation;
-            uniform float whiteFillAlpha;
-            uniform float darkFillAlpha;
-            uniform float outerRefractionOpacity;
-            uniform float rimIntensity;
-            uniform float glassOpacity;
-            uniform float useLocalBackdrop;
-            uniform float2 localMargin;
-            uniform float2 localExtent;
-            uniform float2 touchPos;
-            uniform float touchGlow;
-
-            float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
-                float2 q = abs(coord) - (halfSize - float2(radius));
-                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-            }
-
-            float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
-                float2 q = abs(coord) - (halfSize - float2(radius));
-                if (q.x >= 0.0 || q.y >= 0.0) {
-                    return sign(coord) * normalize(max(q, 0.0) + float2(1e-5));
-                } else {
-                    float gx = step(q.y, q.x);
-                    return sign(coord) * float2(gx, 1.0 - gx);
-                }
-            }
-
-            $NativeGlassRefractionFunctions
-            $CustomGlassChromaticFunctions
-            $NativeGlassMaterialFunctions
-
-            half4 sampleBackdrop(float2 localCoord) {
-                float2 uv;
-                if (useLocalBackdrop > 0.5) {
-                    uv = (localCoord + localMargin) / max(localExtent, float2(1.0));
-                } else {
-                    uv = (screenPos + localCoord * screenScale) / max(screenSize, float2(1.0));
-                }
-                float2 clampedUv = clamp(uv, float2(0.002), float2(0.998));
-                return backdrop.eval(clampedUv * backdropSize);
-            }
-
-            half4 nativeGlassSample(float2 coordinate, float radius) {
-                return sampleBackdrop(coordinate);
-            }
-            $NativeGlassSpectralFunctions
-
-            half4 main(float2 coord) {
-                float2 halfSize = size * 0.5;
-                float2 centered = coord - halfSize;
-                float r = min(cornerRadius, min(halfSize.x, halfSize.y));
-                float sd = sdRoundedRect(centered, halfSize, r);
-
-                // Anti-aliased shape coverage
-                float aa = 1.0 - smoothstep(-0.85, 0.85, sd);
-                if (aa <= 0.001) return half4(0.0);
-
-                float innerDist = max(-sd, 0.0);
-                float2 grad = gradSdRoundedRect(centered, halfSize, min(r * 1.32, min(halfSize.x, halfSize.y)));
-
-                // 1. Inner refraction + Glasmio seven-band chromatic aberration in the curved rim zone.
-                float heightPx = max(1.0, min(refractionHeight, r * 0.90));
-                float2 normal = nativeGlassDisplacementNormal(grad, float4(1.0, 0.0, 0.0, 1.0));
-                float bend = nativeGlassDisplacement(sd, 1.0 / heightPx, -refractionAmount);
-                float2 offset = bend * normal;
-                float2 innerPoint = coord + offset;
-                float2 delta = customGlassChromaticVector(offset, centered, halfSize) * chromaticAberration;
-                half4 glassColor;
-                if (innerDist < heightPx && dot(delta, delta) > 0.06 && (hasWallpaper > 0.5 || useLocalBackdrop > 0.5)) {
-                    glassColor = nativeGlassAberrate(innerPoint, delta, 0.0);
-                } else {
-                    glassColor = sampleBackdrop(innerPoint);
-                }
-
-                // 2. Glasmio v0.1.7 outer-refraction meniscus blend right along the curved perimeter.
-                float outerWidthPx = max(1.5, min(heightPx * 0.34, 6.5 * density));
-                float outerW = nativeGlassRefractionWeight(sd, -outerWidthPx, 0.0, outerRefractionOpacity);
-                if (outerW > 0.005) {
-                    float2 outerPoint = coord - offset * 0.42;
-                    half4 outerColor = sampleBackdrop(outerPoint);
-                    glassColor = mix(glassColor, outerColor, half(outerW));
-                }
-
-                // 3. Glasmio v0.1.7 recovered QuartzCore pre-face maxLuma transform + chroma correction.
-                float3 rgb = float3(glassColor.rgb);
-                rgb = nativeGlassMaxLumaAdjust(rgb, maxLuma);
-                rgb = nativeGlassSaturate(rgb, saturation);
-
-                // 4. Luminous iOS 27 Regular Light / adaptive glass face fill (no muddy flat gray).
-                float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-                float extremeBright = smoothstep(0.68, 0.98, luma);
-                // Luminous white glass sheen on normal/dark backdrops; gentle contrast stabilization on snow/white.
-                float3 lightSheen = float3(0.97, 0.985, 1.0);
-                float3 darkStabilizer = float3(0.08, 0.10, 0.14);
-                rgb = mix(rgb, lightSheen, whiteFillAlpha * (1.0 - 0.55 * extremeBright));
-                rgb = mix(rgb, darkStabilizer, darkFillAlpha + extremeBright * tintAlpha * 0.38);
-
-                // 5. Ultra-crisp 360° iOS 27 glass bevel & diagonal Fresnel specular rim.
-                float edgeDp = innerDist / max(density, 1.0);
-                float fresnelOuter = 1.0 - smoothstep(0.0, 1.25, edgeDp);
-                float fresnelInner = (1.0 - smoothstep(0.65, 3.8, edgeDp)) * (1.0 - fresnelOuter * 0.65);
-
-                // Diagonal illumination (bright top-left & bottom-right specular arcs + continuous 360° contour).
-                float lightDiag = dot(normal, normalize(float2(-0.62, -0.78)));
-                float topLeftArc = pow(max(0.0, lightDiag), 2.1);
-                float bottomRightArc = pow(max(0.0, -lightDiag), 2.4);
-                float specular = (0.24 + 0.74 * topLeftArc + 0.52 * bottomRightArc) * rimIntensity;
-
-                // Subtle dark separation edge right at outer 0.5dp so bright rim pops on snowy/beige wallpapers.
-                float outerSep = (1.0 - smoothstep(0.0, 0.55, edgeDp)) * (0.06 + 0.10 * extremeBright);
-                // Gentle vertical top glass sheen & subtle bevel inner depth.
-                float topSheen = 0.048 * (1.0 - smoothstep(0.0, 0.55, coord.y / max(size.y, 1.0)));
-                float bevelDepth = (1.0 - smoothstep(0.9, 5.2, edgeDp)) * 0.032;
-                rgb = rgb + topSheen - bevelDepth - outerSep;
-
-                // 6. Finger-tracking liquid glass specular bloom (illuminates interior + nearest Fresnel rim).
-                float2 focus = (coord - touchPos) / max(1.0, min(size.x * 0.38, 78.0 * density));
-                float glow = exp(-dot(focus, focus) * 1.75) * touchGlow;
-                float rimHighlight = clamp(
-                    fresnelOuter * specular + fresnelInner * (0.12 + 0.16 * (topLeftArc + bottomRightArc)) * rimIntensity
-                        + glow * (0.20 + 0.42 * fresnelOuter),
-                    0.0,
-                    0.96
-                );
-                rgb = mix(rgb, float3(1.0), rimHighlight);
-
-                float hasAnyBackdrop = max(hasWallpaper, useLocalBackdrop);
-                float baseAlpha = mix(0.46, glassOpacity, hasAnyBackdrop);
-                float glassAlpha = aa * clamp(baseAlpha + fresnelOuter * (1.0 - baseAlpha) * min(specular, 1.0), 0.0, 1.0);
-                return half4(clamp(rgb, 0.0, 1.0) * glassAlpha, glassAlpha);
-            }
-        """
+        private const val HIGHLIGHT_ANGLE_RAD = (45.0 * PI / 180.0).toFloat()
     }
 
     private val screenMatrix = Matrix()
@@ -588,18 +513,29 @@ open class LiquidGlassFrameLayout(
         touchGlow = value.coerceIn(0f, 1f)
         invalidate()
     }
+
+    private val clipPath = Path()
     private val fallbackRect = RectF()
-    private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val lensPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ambientRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val plusRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        blendMode = BlendMode.PLUS
+    }
     private val fallbackFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fallbackRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = IosStyleUtils.dpF(context, 1.15f)
     }
 
-    private var runtimeShader: RuntimeShader? = null
+    private var lensShader: RuntimeShader? = null
+    private var defaultHighlightShader: RuntimeShader? = null
+    private var ambientHighlightShader: RuntimeShader? = null
     private var backdropShader: Shader? = null
-    private var backdropW = 270f
-    private var backdropH = 600f
+    private var backdropW = 540f
+    private var backdropH = 1200f
 
     // Optional live local-strip backdrop (used by the floating search pill when pods scroll underneath).
     private var liveStripShader: Shader? = null
@@ -612,6 +548,12 @@ open class LiquidGlassFrameLayout(
     private var liveHasDynamicContent = false
 
     /**
+     * When true (set automatically by MochiPressRhythm for views inside podScrollView), touch glow
+     * is driven by the 90ms scroll-safe press rhythm instead of firing immediately on ACTION_DOWN.
+     */
+    var deferTouchHighlight: Boolean = false
+
+    /**
      * Layout-free horizontal right-edge visual inset in pixels (for smooth search pill width morph
      * entirely inside this view's RenderNode bounds, with zero requestLayout() and zero corner distortion).
      */
@@ -620,6 +562,7 @@ open class LiquidGlassFrameLayout(
             val clamped = value.coerceAtLeast(0f)
             if (field != clamped) {
                 field = clamped
+                invalidateOutline()
                 invalidate()
             }
         }
@@ -630,9 +573,34 @@ open class LiquidGlassFrameLayout(
 
     init {
         setWillNotDraw(false)
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val w = (view.width - visualInsetRightPx.roundToInt()).coerceAtLeast(0)
+                val h = view.height
+                if (w > 0 && h > 0) {
+                    val r = min(IosStyleUtils.dpF(context, cornerRadiusDp), min(w, h) * 0.5f)
+                    outline.setRoundRect(0, 0, w, h, r)
+                }
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runtimeShader = runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }
-                .onFailure { Log.w("AppleAppLibrary", "Glass shader unavailable", it) }.getOrNull()
+            lensShader = runCatching {
+                RuntimeShader(KyantLiquidGlassShaders.REFRACTION_WITH_DISPERSION_AGSL)
+            }.onFailure {
+                Log.w("AppleAppLibrary", "Kyant lens shader unavailable", it)
+            }.getOrNull()
+
+            defaultHighlightShader = runCatching {
+                RuntimeShader(KyantLiquidGlassShaders.DEFAULT_HIGHLIGHT_AGSL)
+            }.onFailure {
+                Log.w("AppleAppLibrary", "Kyant default highlight shader unavailable", it)
+            }.getOrNull()
+
+            ambientHighlightShader = runCatching {
+                RuntimeShader(KyantLiquidGlassShaders.AMBIENT_HIGHLIGHT_AGSL)
+            }.onFailure {
+                Log.w("AppleAppLibrary", "Kyant ambient highlight shader unavailable", it)
+            }.getOrNull()
         }
         initBackdropShader()
     }
@@ -667,7 +635,7 @@ open class LiquidGlassFrameLayout(
     }
 
     private fun initBackdropShader() {
-        val bmp = LiquidGlassBackdropCache.currentPageBackdrop()
+        val bmp = LiquidGlassBackdropCache.currentGlassLensBackdrop()
         if (backdropShader != null && sampledBitmap === bmp) return
         sampledBitmap = bmp
         if (bmp != null && !bmp.isRecycled) {
@@ -677,10 +645,10 @@ open class LiquidGlassFrameLayout(
                 filterMode = BitmapShader.FILTER_MODE_LINEAR
             }
         } else {
-            backdropW = 270f
-            backdropH = 600f
+            backdropW = 540f
+            backdropH = 1200f
             backdropShader = LinearGradient(
-                0f, 0f, 270f, 600f,
+                0f, 0f, 540f, 1200f,
                 intArrayOf(
                     Color.parseColor("#8B9CB5"),
                     Color.parseColor("#657795"),
@@ -696,18 +664,23 @@ open class LiquidGlassFrameLayout(
         touchX = x
         touchY = y
         if (highlight.target != glow) {
-            highlight.animate(glow, if (glow > 0f) HeaderSprings.interactive else HeaderSprings.geometry)
+            highlight.animate(
+                glow,
+                if (glow > 0f) MochiMotionTokens.PressDown else MochiMotionTokens.PressRelease
+            )
         }
         invalidate()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                updateTouchHighlight(ev.x, ev.y, 1f)
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                updateTouchHighlight(ev.x, ev.y, 0f)
+        if (!deferTouchHighlight) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    updateTouchHighlight(ev.x, ev.y, 1f)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    updateTouchHighlight(ev.x, ev.y, 0f)
+                }
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -725,89 +698,147 @@ open class LiquidGlassFrameLayout(
         if (w <= 0f || h <= 0f) return
 
         val cornerPx = min(IosStyleUtils.dpF(context, cornerRadiusDp), min(w, h) * 0.5f)
-        val shader = runtimeShader
+        val shader = lensShader
         val useLive = liveStripShader != null
         val activeBgShader = if (useLive) liveStripShader else backdropShader
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated && shader != null && activeBgShader != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            canvas.isHardwareAccelerated &&
+            shader != null &&
+            activeBgShader != null
+        ) {
             screenMatrix.reset()
             transformMatrixToGlobal(screenMatrix)
             screenMatrix.getValues(matrixValues)
             try {
                 val dm = resources.displayMetrics
-                // Boost optical bend slightly when colorful pods are actively scrolling behind the search pill.
-                val dynamicBoost = if (useLive && liveHasDynamicContent) 1.18f else 1.0f
+                val dynamicBoost = if (useLive && liveHasDynamicContent) 1.12f else 1.0f
+                val refHeightPx = IosStyleUtils.dpF(context, glassStyle.refractionHeightDp)
+                // Kyant0 passes negative refractionAmount so `coord + d * grad` refracts inward like a convex lens.
+                val refAmountPx = -IosStyleUtils.dpF(context, glassStyle.refractionAmountDp) * dynamicBoost
+
                 shader.setInputShader("backdrop", activeBgShader)
                 shader.setFloatUniform("size", w, h)
+                shader.setFloatUniform("cornerRadii", cornerPx, cornerPx, cornerPx, cornerPx)
                 shader.setFloatUniform("screenPos", matrixValues[Matrix.MTRANS_X], matrixValues[Matrix.MTRANS_Y])
                 shader.setFloatUniform("screenScale", matrixValues[Matrix.MSCALE_X], matrixValues[Matrix.MSCALE_Y])
-                shader.setFloatUniform("density", dm.density)
-                shader.setFloatUniform("hasWallpaper", if (sampledBitmap == null && !useLive) 0f else 1f)
                 shader.setFloatUniform("screenSize", dm.widthPixels.toFloat(), dm.heightPixels.toFloat())
                 shader.setFloatUniform(
                     "backdropSize",
                     if (useLive) liveStripW else backdropW,
                     if (useLive) liveStripH else backdropH
                 )
-                shader.setFloatUniform("cornerRadius", cornerPx)
-                shader.setFloatUniform("refractionHeight", IosStyleUtils.dpF(context, refractionHeightDp))
-                shader.setFloatUniform("refractionAmount", IosStyleUtils.dpF(context, refractionAmountDp) * dynamicBoost)
-                shader.setFloatUniform("chromaticAberration", chromaticAberration * dynamicBoost)
-                shader.setFloatUniform("tintAlpha", tintAlpha)
-                shader.setFloatUniform("maxLuma", glassStyle.maxLuma)
-                shader.setFloatUniform("saturation", glassStyle.saturation)
-                shader.setFloatUniform("whiteFillAlpha", glassStyle.whiteFillAlpha)
-                shader.setFloatUniform("darkFillAlpha", glassStyle.darkFillAlpha)
-                shader.setFloatUniform("outerRefractionOpacity", glassStyle.outerRefractionOpacity)
-                shader.setFloatUniform("rimIntensity", glassStyle.rimIntensity)
-                shader.setFloatUniform("glassOpacity", glassStyle.glassOpacity)
+                shader.setFloatUniform("density", dm.density)
+                shader.setFloatUniform("hasWallpaper", if (sampledBitmap == null && !useLive) 0f else 1f)
                 shader.setFloatUniform("useLocalBackdrop", if (useLive) 1f else 0f)
                 shader.setFloatUniform("localMargin", liveMarginX, liveMarginY)
                 shader.setFloatUniform("localExtent", liveLogicalW, liveLogicalH)
+                shader.setFloatUniform("refractionHeight", refHeightPx)
+                shader.setFloatUniform("refractionAmount", refAmountPx)
+                shader.setFloatUniform("depthEffect", glassStyle.depthEffect)
+                shader.setFloatUniform("chromaticAberration", glassStyle.chromaticAberration * dynamicBoost)
+                shader.setFloatUniform("vibrancySaturation", glassStyle.vibrancySaturation)
+                shader.setFloatUniform("contrast", glassStyle.contrast)
+                shader.setFloatUniform("brightness", glassStyle.brightness)
+                shader.setFloatUniform("whiteTintAlpha", glassStyle.whiteTintAlpha)
+                shader.setFloatUniform("darkTintAlpha", glassStyle.darkTintAlpha)
+                shader.setFloatUniform("adaptiveBrightTint", glassStyle.adaptiveBrightTint)
+                shader.setFloatUniform("glassOpacity", glassStyle.glassOpacity)
                 shader.setFloatUniform("touchPos", touchX, touchY)
                 shader.setFloatUniform("touchGlow", touchGlow)
-                shaderPaint.shader = shader
-                canvas.drawRect(0f, 0f, w, h, shaderPaint)
+
+                lensPaint.shader = shader
+                canvas.drawRect(0f, 0f, w, h, lensPaint)
+
+                // Clipped Kyant0 SDF highlight passes (subtle ambient contrast + BlendMode.PLUS 45° bevel)
+                drawKyantHighlightRim(canvas, w, h, cornerPx)
                 return
             } catch (e: RuntimeException) {
-                runtimeShader = null
-                shaderPaint.shader = null
+                lensShader = null
+                lensPaint.shader = null
                 Log.w("AppleAppLibrary", "Falling back to simple glass", e)
             }
         }
-        run {
-            // Luminous iOS 27 software fallback (also rendered cleanly when pods are captured into
-            // the search pill's offscreen strip buffer).
-            fallbackRect.set(0f, 0f, w, h)
-            val isDarkSurface = glassStyle.darkFillAlpha >= 0.25f
-            fallbackFillPaint.shader = if (isDarkSurface) {
-                LinearGradient(
-                    0f, 0f, 0f, h,
-                    Color.argb(156, 36, 40, 52),
-                    Color.argb(144, 24, 28, 38),
-                    Shader.TileMode.CLAMP
-                )
-            } else {
-                LinearGradient(
-                    0f, 0f, w, h,
-                    Color.argb(66, 255, 255, 255),
-                    Color.argb(44, 232, 238, 248),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawRoundRect(fallbackRect, cornerPx, cornerPx, fallbackFillPaint)
-            fallbackRimPaint.shader = LinearGradient(
-                0f, 0f, w, h,
-                intArrayOf(
-                    Color.argb(185, 255, 255, 255),
-                    Color.argb(68, 255, 255, 255),
-                    Color.argb(148, 255, 255, 255)
-                ),
-                floatArrayOf(0f, 0.5f, 1f),
+
+        // Crisp translucent software fallback (also rendered cleanly when pods are captured into
+        // the floating search pill's offscreen strip buffer).
+        fallbackRect.set(0f, 0f, w, h)
+        val isDarkSurface = glassStyle.darkTintAlpha >= 0.18f
+        fallbackFillPaint.shader = if (isDarkSurface) {
+            LinearGradient(
+                0f, 0f, 0f, h,
+                Color.argb(142, 28, 32, 44),
+                Color.argb(132, 18, 22, 32),
                 Shader.TileMode.CLAMP
             )
-            canvas.drawRoundRect(fallbackRect, cornerPx, cornerPx, fallbackRimPaint)
+        } else {
+            LinearGradient(
+                0f, 0f, w, h,
+                Color.argb(46, 255, 255, 255),
+                Color.argb(28, 232, 238, 248),
+                Shader.TileMode.CLAMP
+            )
         }
+        canvas.drawRoundRect(fallbackRect, cornerPx, cornerPx, fallbackFillPaint)
+        fallbackRimPaint.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(
+                Color.argb(72, 255, 255, 255),
+                Color.argb(24, 20, 24, 32),
+                Color.argb(56, 255, 255, 255)
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(fallbackRect, cornerPx, cornerPx, fallbackRimPaint)
         super.onDraw(canvas)
+    }
+
+    private fun drawKyantHighlightRim(canvas: Canvas, w: Float, h: Float, cornerPx: Float) {
+        val ambShader = ambientHighlightShader
+        val hlShader = defaultHighlightShader
+        if (ambShader == null && hlShader == null) return
+
+        clipPath.rewind()
+        clipPath.addRoundRect(0f, 0f, w, h, cornerPx, cornerPx, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        try {
+            // 1. Subtle AmbientHighlight (SRC_OVER) for bright/snowy wallpaper edge separation
+            if (ambShader != null && glassStyle.ambientHighlightAlpha > 0.005f) {
+                ambShader.setFloatUniform("size", w, h)
+                ambShader.setFloatUniform("cornerRadii", cornerPx, cornerPx, cornerPx, cornerPx)
+                ambShader.setFloatUniform("angle", HIGHLIGHT_ANGLE_RAD)
+                ambShader.setFloatUniform("falloff", glassStyle.highlightFalloff)
+                ambShader.setFloatUniform("intensityScale", glassStyle.ambientHighlightAlpha)
+                ambientRimPaint.shader = ambShader
+                // 2x strokeWidth clipped to outline keeps the full stroke cleanly inside the rounded perimeter
+                ambientRimPaint.strokeWidth =
+                    IosStyleUtils.dpF(context, glassStyle.ambientStrokeWidthDp).coerceAtLeast(1f) * 2f
+                canvas.drawRoundRect(0f, 0f, w, h, cornerPx, cornerPx, ambientRimPaint)
+            }
+
+            // 2. Kyant0 DefaultHighlight with BlendMode.PLUS for delicate restrained 45-degree corner glints
+            if (hlShader != null && glassStyle.highlightAlpha > 0.005f) {
+                val activeAlpha = (glassStyle.highlightAlpha + touchGlow * 0.10f).coerceIn(0f, 1f)
+                hlShader.setFloatUniform("size", w, h)
+                hlShader.setFloatUniform("cornerRadii", cornerPx, cornerPx, cornerPx, cornerPx)
+                hlShader.setFloatUniform("highlightColor", 1f, 1f, 1f, activeAlpha)
+                hlShader.setFloatUniform("angle", HIGHLIGHT_ANGLE_RAD)
+                hlShader.setFloatUniform("falloff", glassStyle.highlightFalloff)
+                plusRimPaint.shader = hlShader
+                plusRimPaint.strokeWidth =
+                    IosStyleUtils.dpF(context, glassStyle.highlightStrokeWidthDp).coerceAtLeast(1f) * 2f
+                canvas.drawRoundRect(0f, 0f, w, h, cornerPx, cornerPx, plusRimPaint)
+            }
+        } catch (e: RuntimeException) {
+            defaultHighlightShader = null
+            ambientHighlightShader = null
+            plusRimPaint.shader = null
+            ambientRimPaint.shader = null
+            Log.w("AppleAppLibrary", "Kyant highlight shader disabled", e)
+        } finally {
+            canvas.restoreToCount(save)
+        }
     }
 }

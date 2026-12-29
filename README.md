@@ -2,9 +2,22 @@
 
 适用于 iQOO 9、OriginOS 5 和 Android 15。模块基于 libxposed API 101，保留系统桌面 `com.bbk.launcher2`。在最后一屏继续向左滑动进入资源库，向右滑动返回。
 
+## v1.7.0 · Kyant0 液态玻璃光学与 Mochi 弹簧动效
+
+**[前往 v1.7.0 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.7.0)** · **[直接下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/main/dist/AppleAppLibrary-LSPosed.apk)**　版本码 15 · 包名 `com.shibo.applibrary`
+
+- **Kyant0/AndroidLiquidGlass 原生 AGSL 光学透镜**：保持纯原生 Android View + AGSL `RuntimeShader` + 硬件 `RenderEffect` 架构（零 Jetpack Compose 运行时注入），移植 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 7 波段光谱色散凸透镜（`RoundedRectSDF`、`circleMap`、向内折射与 `vibrancy()` 色彩增强）及裁剪后的 `BlendMode.PLUS` 45° SDF 高光边；双层壁纸缓存同时保留柔和整页背景与 `540px` 轻柔微模糊光学透镜底图，悬浮搜索胶囊同步升级半屏级实时滚过采样条，折射自然柔和、亮色/雪景壁纸下防过曝无刺眼白边。
+- **收紧大文件夹同心圆角比例**：将分类大文件夹（`AppLibraryPodView`）圆角收紧至更利落的 `16.4%`（`24–26dp`），与内部图标圆角和留白形成同心几何比例，并同步驱动透镜 SDF 与高光描边。
+- **Mochi Compose Q 弹弹簧物理与按压节奏**：移植 [feice11/mochi-compose](https://github.com/feice11/mochi-compose) 弹簧物理档位（`Page`、`Present`、`Pop`、`Control`、`Settle`、`QuickSettle`、`ElasticRebound`、`PressDown` / `PressRelease`），在文件夹/搜索展开、长按菜单弹出、按压回弹及下拉取消/底部橡皮筋回弹中保留速度继承与自然 Q 弹过冲，同时保持 1:1 推挤翻页与文件夹关闭零重影临界阻尼；新增滚动容器内 `90ms` 延迟防误触按压与 `90ms` 快点脉冲回弹（`MochiPressRhythm`），并尊重系统减弱动态效果。
+- **Apache-2.0 致谢与文档**：随 APK 附带 `Kyant0/AndroidLiquidGlass` 与 `feice11/mochi-compose` 声明，完整移植说明见 [Kyant0 液态玻璃与 Mochi 动效文档](docs/KyantLiquidGlass-MochiMotion.md)。
+
+可从同签名旧版直接覆盖安装（无需先卸载，**只需重启系统桌面，无需重启手机**）。更新前请确认临时 Root 与 LSPosed 正常运行，核对系统桌面 `com.bbk.launcher2` 与模块自身 `com.shibo.applibrary` 作用域后，在模块内点击「刷新并重启 OriginOS 桌面生效」。
+
+SHA-256: `8b8f385aa1655ed7b86b5135fa4e8e836d2b31220cef530497309a06defdb51d`
+
 ## v1.6.0 · iOS 27 Liquid Glass UI 与动效
 
-**[前往 v1.6.0 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.6.0)** · **[直接下载 AppleAppLibrary-LSPosed.apk](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/raw/main/dist/AppleAppLibrary-LSPosed.apk)**　版本码 14 · 包名 `com.shibo.applibrary`
+**[前往 v1.6.0 Release 下载](https://github.com/zsdrssbndd/OriginOS5-Apple-AppLibrary/releases/tag/v1.6.0)**　版本码 14 · 包名 `com.shibo.applibrary`
 
 - **Glasmio v0.1.7 原生材质光学方程**：基于纯原生 Android View + AGSL `RuntimeShader` + 硬件 `RenderEffect`（零 Compose 运行时注入），接入 Glasmio v0.1.7 还原的 QuartzCore `maxLuma` 亮度/色度保持变换、外折射边缘混合、饱和度增强与 360° 玻璃倒角及对角菲涅尔高光边。
 - **悬浮搜索胶囊实时滚过折射**：分类网格支持直接从悬浮搜索胶囊下方滚过并柔和融入状态栏顶部淡出区；内置零帧分配离屏采样器（`LiveGlassStripCapture`），仅在图标经过胶囊后方时捕捉局部模糊切片并送入 AGSL 凸透镜折射与色散着色器，静止与横向滑页时零 CPU 额外开销。
@@ -119,7 +132,7 @@ cd android
 
 生成文件位于 `android/app/build/outputs/apk/debug/app-debug.apk`。自行编译会使用本机签名。覆盖安装需要签名与已安装版本一致。
 
-[移植说明与测试清单](docs/Glasmio.md)记录了源码版本、验证范围及真机检查步骤。
+[Glasmio 移植说明与测试清单](docs/Glasmio.md) 与 [Kyant0 液态玻璃与 Mochi 动效说明](docs/KyantLiquidGlass-MochiMotion.md) 记录了上游源码版本、验证范围及真机检查步骤。
 
 ## 贡献者
 
